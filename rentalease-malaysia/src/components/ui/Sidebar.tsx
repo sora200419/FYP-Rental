@@ -142,9 +142,14 @@ export function SidebarContent({ onClose }: SidebarContentProps) {
     <>
       {/* Logo */}
       <div className="h-16 flex items-center px-5 border-b border-[rgba(196,154,60,0.15)] shrink-0">
-        <span className="font-serif text-sm font-bold tracking-[0.25em] text-[#C49A3C] uppercase">
+        <Link
+          href="/"
+          onClick={onClose}
+          title="Back to Home"
+          className="font-serif text-sm font-bold tracking-[0.25em] text-[#C49A3C] hover:text-[#E8B84B] uppercase transition-colors"
+        >
           RentalEase
-        </span>
+        </Link>
       </div>
 
       {/* Section label */}

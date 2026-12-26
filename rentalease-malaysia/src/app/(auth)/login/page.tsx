@@ -1,5 +1,8 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
+import { getServerSession } from 'next-auth';
+import { redirect } from 'next/navigation';
+import { authOptions } from '@/lib/auth';
 import LoginForm from './LoginForm';
 
 const FEATURES = [
@@ -43,6 +46,11 @@ export default async function LoginPage({
   const params = await searchParams;
   const isSuspended = params.reason === 'suspended';
 
+  const session = await getServerSession(authOptions);
+  if (session?.user && !session.user.isSuspended && !isSuspended) {
+    redirect('/dashboard');
+  }
+
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#0f172a] flex flex-col lg:flex-row">
 
@@ -62,9 +70,14 @@ export default async function LoginPage({
         <div className="pointer-events-none absolute -bottom-32 -left-32 h-[500px] w-[500px] rounded-full bg-[rgba(196,154,60,0.05)] blur-3xl" />
 
         {/* Brand wordmark */}
-        <div className="relative z-10">
-          <p className="font-serif text-lg font-bold tracking-[0.3em] text-[#C49A3C] uppercase">RentalEase</p>
-          <p className="mt-1 text-[10px] uppercase tracking-widest text-white/25">Malaysia</p>
+        <div className="relative z-10 flex items-center justify-between gap-4">
+          <Link href="/" className="inline-block group">
+            <p className="font-serif text-lg font-bold tracking-[0.3em] text-[#C49A3C] group-hover:text-[#E8B84B] uppercase transition-colors">RentalEase</p>
+            <p className="mt-1 text-[10px] uppercase tracking-widest text-white/25">Malaysia</p>
+          </Link>
+          <Link href="/" className="text-xs text-white/45 hover:text-[#C49A3C] transition-colors">
+            &larr; Back to Home
+          </Link>
         </div>
 
         {/* Headline + features */}
@@ -94,7 +107,7 @@ export default async function LoginPage({
 
         {/* Bottom footnote */}
         <p className="relative z-10 text-[10px] text-white/20 tracking-wide">
-          RentalEase Malaysia &nbsp;·&nbsp; Asia Pacific University · FYP 2026
+          RentalEase Malaysia &nbsp;·&nbsp; Digital Tenancy Management
         </p>
       </div>
 
@@ -111,11 +124,13 @@ export default async function LoginPage({
         <div className="relative z-10 w-full max-w-sm rounded-2xl border border-[rgba(196,154,60,0.25)] bg-[rgba(28,39,64,0.75)] p-8 shadow-2xl backdrop-blur-md">
           {/* Logo (shown on mobile; desktop uses left panel) */}
           <div className="mb-8 text-center lg:hidden">
-            <p className="font-serif text-base font-bold tracking-[0.3em] text-[#C49A3C] uppercase">
-              RentalEase
-            </p>
-            <div className="mx-auto mt-2 h-px w-10 bg-gradient-to-r from-transparent via-[#C49A3C] to-transparent" />
-            <p className="mt-2 text-[10px] uppercase tracking-widest text-white/30">Malaysia</p>
+            <Link href="/" className="inline-block group">
+              <p className="font-serif text-base font-bold tracking-[0.3em] text-[#C49A3C] group-hover:text-[#E8B84B] uppercase transition-colors">
+                RentalEase
+              </p>
+              <div className="mx-auto mt-2 h-px w-10 bg-gradient-to-r from-transparent via-[#C49A3C] to-transparent" />
+              <p className="mt-2 text-[10px] uppercase tracking-widest text-white/30">Malaysia</p>
+            </Link>
           </div>
 
           {/* Desktop form heading (replaces logo on large screens) */}
@@ -146,6 +161,11 @@ export default async function LoginPage({
             Don&apos;t have an account?{' '}
             <Link href="/register" className="text-[#C49A3C] hover:text-[#E8B84B] transition-colors">
               Create one
+            </Link>
+          </p>
+          <p className="mt-3 text-center text-xs text-white/35">
+            <Link href="/" className="hover:text-[#C49A3C] transition-colors">
+              &larr; Back to Home
             </Link>
           </p>
         </div>
