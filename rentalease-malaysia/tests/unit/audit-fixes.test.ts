@@ -49,40 +49,40 @@ describe('getInitialWizardStep', () => {
 });
 
 describe('buildRentScheduleEntries', () => {
-  // Local-time dates: the schedule is built with local-time getters.
+  // Explicit UTC dates: the schedule uses UTC calendar math regardless of host TZ.
   it('creates one PENDING entry per month on the rent due day', () => {
     const entries = buildRentScheduleEntries(
       't1',
-      new Date(2026, 0, 1),
-      new Date(2026, 11, 31),
+      new Date('2026-01-01T00:00:00.000Z'),
+      new Date('2026-12-31T00:00:00.000Z'),
       '1500.00',
       5,
     );
     expect(entries).toHaveLength(12);
     expect(entries[0]).toMatchObject({ tenancyId: 't1', amount: 1500, status: 'PENDING' });
-    expect(entries[0].dueDate.getDate()).toBe(5);
+    expect(entries[0].dueDate.getUTCDate()).toBe(5);
   });
 
   it('starts the following month when the due day is before the start date', () => {
     const entries = buildRentScheduleEntries(
       't1',
-      new Date(2026, 0, 10),
-      new Date(2026, 3, 9),
+      new Date('2026-01-10T00:00:00.000Z'),
+      new Date('2026-04-09T00:00:00.000Z'),
       1000,
       5,
     );
-    expect(entries.map((e) => e.dueDate.getMonth())).toEqual([1, 2, 3]);
+    expect(entries.map((e) => e.dueDate.getUTCMonth())).toEqual([1, 2, 3]);
   });
 
   it('clamps the due day to short months', () => {
     const entries = buildRentScheduleEntries(
       't1',
-      new Date(2026, 0, 1),
-      new Date(2026, 2, 31),
+      new Date('2026-01-01T00:00:00.000Z'),
+      new Date('2026-03-31T00:00:00.000Z'),
       1000,
       31,
     );
     // February 2026 has 28 days.
-    expect(entries[1].dueDate.getDate()).toBe(28);
+    expect(entries[1].dueDate.getUTCDate()).toBe(28);
   });
 });

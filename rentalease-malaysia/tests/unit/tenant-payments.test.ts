@@ -37,6 +37,7 @@ describe('tenant payments helpers', () => {
     expect(stats).toEqual({
       total: 4,
       paid: 1,
+      waived: 0,
       pending: 2,
       underReview: 1,
     });
@@ -65,7 +66,8 @@ describe('tenant payments helpers', () => {
 
     expect(getTenantPaymentStats([tenancy])).toEqual({
       total: 2,
-      paid: 1,
+      paid: 0,
+      waived: 1,
       pending: 1,
       underReview: 0,
     });
