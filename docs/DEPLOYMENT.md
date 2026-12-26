@@ -9,7 +9,7 @@ The app is designed for **Vercel** with a managed **PostgreSQL** database (Neon,
 3. Leave the framework preset as Next.js. Use Node.js 20 or later.
 4. Add every variable from [`rentalease-malaysia/.env.example`](../rentalease-malaysia/.env.example) under **Settings → Environment Variables**.
 
-The build command (`npm run build`) runs `prisma generate && prisma migrate deploy && tsx scripts/bootstrap-admin.ts && next build`. Every deployment, **including preview deployments**, therefore applies pending migrations to whatever database its `DATABASE_URL` points at. Give preview deployments their own database, or move `migrate deploy` out of the build (see [`AUDIT.md`](AUDIT.md)).
+The default build command (`npm run build`) runs `prisma generate && next build` so local builds, preview builds, and CI never mutate a database unexpectedly. Apply migrations explicitly before deploying via `npm run deploy:migrate` (which runs `prisma migrate deploy && tsx scripts/bootstrap-admin.ts`), or opt in to `npm run build:vercel` if you intentionally want migrations inside a single Vercel build step.
 
 If your provider gives you a pooled connection string (pgBouncer), use the direct (non-pooled) URL for migrations.
 
@@ -20,13 +20,18 @@ If your provider gives you a pooled connection string (pgBouncer), use the direc
 | PostgreSQL | `DATABASE_URL` | Migrations live in `prisma/migrations` |
 | NextAuth | `NEXTAUTH_SECRET`, `NEXTAUTH_URL` | `NEXTAUTH_URL` must be the public URL; email links are built from it |
 | Anthropic | `ANTHROPIC_API_KEY` | Model `claude-haiku-5-5` (set in `src/lib/ai.ts`). Create the key in the Claude Console and set a monthly spend limit |
-| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**` |
-| Upstash Redis | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limiting |
+| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**`. KYC, DuitNow QR, signature, payment, deposit, and refund proofs use `authenticated` private storage |
+| Upstash Redis | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limiting and distributed lock for blockchain nonce serialization |
 | Resend | `RESEND_API_KEY`, `EMAIL_FROM` | Verify the sender domain. Resend's default test sender only delivers to your own address |
-| Admin bootstrap | `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters), `ADMIN_NAME` (optional) | Created during `npm run build`, or with `npm run admin:bootstrap`. If a non-admin account already uses `ADMIN_EMAIL` it is left alone; pick another email |
+| Admin bootstrap | `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters), `ADMIN_NAME` (optional) | Created via `npm run deploy:migrate` or `npm run admin:bootstrap`. If a non-admin account already uses `ADMIN_EMAIL` it is left alone; pick another email |
 | Sepolia (optional) | `BLOCKCHAIN_PRIVATE_KEY`, `SEPOLIA_RPC_URL` | Dedicated wallet with test ETH only. If unset, anchoring is skipped and logged |
 
-## 3. Cron
+## 3. Health check & CI
+
+- **`GET /api/health`** (excluded from NextAuth proxy middleware in `src/proxy.ts`): probes PostgreSQL with `SELECT 1` and returns `200 ok` or `503 degraded` along with boolean-only integration configuration flags (`Cache-Control: no-store`). Never exposes secrets or raw error strings.
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): runs `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, and `npm run build` on every push and PR to `main`.
+
+## 4. Cron
 
 `rentalease-malaysia/vercel.json` schedules `/api/cron/expire-tenancies` daily at `0 17 * * *`, which is 17:00 UTC (01:00 Malaysia time).
 
@@ -37,12 +42,20 @@ If your provider gives you a pooled connection string (pgBouncer), use the direc
 curl -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/cron/expire-tenancies
 ```
 
-## 4. Database operations
+## 5. Database operations
 
 Run these from `rentalease-malaysia/` with `DATABASE_URL` set.
 
 ```bash
-npx prisma migrate deploy
+npm run db:migrate
+```
+
+```bash
+npm run deploy:migrate   # applies migrations and bootstraps ADMIN_EMAIL
+```
+
+```bash
+npm run db:seed          # local/demo seed only (blocked when NODE_ENV=production)
 ```
 
 ```bash
@@ -69,10 +82,12 @@ KYC images and signed agreement scans uploaded before the switch to private stor
 npx tsx scripts/make-private-assets.ts
 ```
 
-## 5. Before a demo or submission
+## 6. Before a production deploy
 
-- `npm run typecheck`, `npm run lint` and `npm test` all pass.
-- `npm run build` succeeds locally with production-like env vars.
-- The admin account can log in. KYC approval works, and each emailed link opens the correct page.
+- `npm run typecheck`, `npm run lint:strict`, and `npm test` all pass (and CI is green).
+- `npm run build` succeeds without database mutations.
+- `npm run deploy:migrate` succeeds against the target database before traffic shifts.
+- `GET /api/health` returns `200` with `status: "ok"` and expected `integrations` flags set to `true`.
+- The admin account can log in. KYC approval works, private proofs stream properly, and each emailed link opens the correct page.
 - Run the cron once by hand and check the JSON summary.
 - **Never commit or zip `.env`.** If a `.env` with real keys was ever shared (for example inside a submission archive), rotate every key in it.

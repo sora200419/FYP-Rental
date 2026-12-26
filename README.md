@@ -15,16 +15,16 @@ Signed agreements are hashed (SHA-256), and the hash can optionally be anchored 
 | Area | What it does |
 |---|---|
 | Accounts and KYC | Registration with Malaysian IC validation. Identity verification uses IC front, IC back and a selfie, reviewed by an admin; identity files are stored privately and opened through short-lived signed links. Password reset by email. Accounts can be suspended or soft-deleted. |
-| Languages | English and Bahasa Malaysia, switchable from the profile page (dashboards, navigation, statuses and tenant tenancy pages so far). |
+| Languages | English and Bahasa Malaysia across landing page, dashboard shell, notifications, banners, statuses, dashboards, profile, payments, stamp duty calculator, chain verification, meter readings, and tenant tenancy pages. |
 | Properties and rooms | One property can hold several rentable rooms, each with its own rent, furnishing and bathroom type. Admins verify property ownership. Photo galleries. |
-| Tenancies | Invitation flow (INVITED → PENDING → ACTIVE → EXPIRED / TERMINATED), for individual and corporate (company) tenants. Supports co-tenants, renewal and early termination. |
-| AI agreement | Six-step policy wizard, then Claude generates the agreement. Landlords can edit it with AI assist. Tenants get a plain-language summary and red flags in English and Bahasa Malaysia, and can request changes. Confirmed terms are extracted from the agreement and synced to the tenancy when it is finalised. |
-| Signing | The tenant signs digitally, then uploads a signed hard copy for the landlord to approve. The content hash, timestamp and IP are recorded. Optional on-chain anchoring. PDF export. |
-| Payments | Deposit and monthly rent, each paid by uploading proof (image or PDF) for the landlord to approve or reject. The rent schedule is generated automatically when the tenancy becomes active. |
-| Condition reports | Move-in, move-out and inspection reports with a photo evidence checklist. The other party can accept, request a correction, add counter-evidence, or dispute. Move-in and move-out reports can be compared side by side. |
-| Deposit settlement | The landlord proposes deductions linked to photo evidence. The tenant accepts or disputes each one. The landlord marks the refund paid by uploading proof. |
-| Messaging and notifications | One message thread per tenancy, in-app notifications, transactional email, and reminders 30 and 7 days before a tenancy ends. |
-| Admin | KYC queue, property verification, user management (verify, revoke, suspend, delete), and an audit log. |
+| Tenancies | Invitation flow (INVITED → PENDING → ACTIVE → EXPIRED / TERMINATED), for individual and corporate (company) tenants. Supports co-tenants, renewal, early termination, status filtering, and pagination. |
+| AI agreement | Six-step policy wizard, then Claude generates the agreement with Malaysian statutory references (Contracts Act 1950, Specific Relief Act 1950 s.7(2), Distress Act 1951, Stamp Act 1949 Item 49(a), NLC Act 828, PDPA 2010). Landlords can edit with AI assist. Includes a live LHDN Stamp Duty Estimator (Finance Act 2024 rates). |
+| Signing | The tenant signs digitally, then uploads a signed hard copy for the landlord to approve. Content hash (SHA-256), timestamp, and IP are recorded. Optional Ethereum Sepolia anchoring with in-app **Verify on Sepolia** check and PDF export. |
+| Payments | Landlord bank details and private DuitNow QR sharing (authenticated streaming proxy). Deposit and monthly rent proofs, automatic rent schedule, and official downloadable **PDF rent receipts** for `PAID` months. |
+| Condition reports | Move-in, move-out and inspection reports with TNB electricity (kWh) and water (m³) meter readings, non-GPS EXIF timestamp/camera preservation, evidence checklist, counter-evidence/dispute workflow, and side-by-side comparison. |
+| Deposit settlement | The landlord proposes deductions linked to photo evidence. The tenant accepts or disputes each one. The landlord marks the refund paid by uploading private proof. |
+| Messaging and notifications | Paginated message thread per tenancy, in-app notifications, transactional email, and reminders 30 and 7 days before a tenancy ends. |
+| Admin and ops | Paginated KYC queue, property verification, user management (verify, revoke, suspend, delete), audit log, `/api/health` readiness endpoint, idempotent demo seed (`prisma/seed.ts`), and GitHub Actions CI. |
 
 ## Tech stack
 
@@ -35,30 +35,34 @@ Signed agreements are hashed (SHA-256), and the hash can optionally be anchored 
 | Database | PostgreSQL with Prisma 5 |
 | Auth | NextAuth 4 (credentials provider, JWT sessions) with role-based routing in `src/proxy.ts` |
 | AI | Anthropic Claude (`@anthropic-ai/sdk`, model `claude-haiku-5-5`) with structured JSON outputs |
-| Files | Cloudinary |
+| Files | Cloudinary (public property/condition photos + authenticated private proxy for KYC, DuitNow QR, payment/deposit/refund/signature proofs) |
 | Email | Resend |
 | Rate limiting | Upstash Redis |
 | Blockchain | ethers v6 on the Ethereum Sepolia testnet |
-| PDF | @react-pdf/renderer |
+| PDF | @react-pdf/renderer (Agreements & Official Rent Receipts) |
 | Validation | zod 4, react-hook-form |
-| Tests | Vitest |
+| Tests & CI | Vitest (unit + API route integration tests), GitHub Actions (`.github/workflows/ci.yml`) |
 
 ## Repository layout
 
 ```
 .
+├── .github/workflows/ci.yml CI pipeline (validate, typecheck, strict lint, 3-TZ tests, build)
 ├── README.md
+├── Project_Limitations.docx Updated post-upgrade limitations document
 ├── docs/                    Architecture, deployment, audit and roadmap notes
 └── rentalease-malaysia/     The Next.js application (deploy root)
-    ├── prisma/              schema.prisma and migrations
-    ├── scripts/             One-off maintenance scripts
+    ├── prisma/              schema.prisma, migrations/, and idempotent seed.ts
+    ├── scripts/             Maintenance and admin bootstrap scripts
     ├── src/
-    │   ├── app/             Routes: (auth) pages, (dashboard) pages, api/ route handlers
-    │   ├── components/      UI components (ui/, wizard/, kyc/, providers/)
-    │   ├── lib/             Domain logic, workflows and service clients
+    │   ├── app/             Landing page (/), (auth), (dashboard), api/ (including /api/health)
+    │   ├── components/      UI components (landing/, ui/, wizard/, kyc/, providers/)
+    │   ├── lib/             Domain logic, stamp duty, EXIF, pagination, workflows, clients
     │   ├── types/           NextAuth type augmentation
-    │   └── proxy.ts         Auth and role guard (Next.js 16 "proxy", formerly middleware)
-    ├── tests/unit/          Vitest unit tests for the workflow helpers
+    │   └── proxy.ts         Auth and role guard (Next.js 16 "proxy", excluding /api/health)
+    ├── tests/
+    │   ├── unit/            Vitest unit tests for domain helpers & workflows
+    │   └── integration/     API route handler integration tests
     ├── vercel.json          Daily cron for tenancy expiry and reminders
     └── .env.example         Every environment variable, documented
 ```
@@ -69,33 +73,20 @@ Prerequisites: Node.js 20.9 or later, a PostgreSQL database, and accounts for An
 
 ```bash
 cd rentalease-malaysia
-```
-
-```bash
 npm install
-```
-
-```bash
 cp .env.example .env
 ```
 
-Fill in `.env`, then create the database schema:
+Fill in `.env`, apply migrations, optionally load local demo data, and bootstrap the admin account:
 
 ```bash
-npx prisma migrate deploy
-```
-
-Create the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`:
-
-```bash
+npm run db:migrate
+npm run db:seed          # optional local demo accounts & fixtures
 npm run admin:bootstrap
-```
-
-```bash
 npm run dev
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000 (landing page with live LHDN Stamp Duty calculator and EN/BM toggle).
 
 ## Scripts
 
@@ -104,21 +95,28 @@ Run these from `rentalease-malaysia/`.
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Development server |
-| `npm run build` | `prisma generate`, `prisma migrate deploy`, admin bootstrap, then `next build` |
-| `npm start` | Serve the production build |
+| `npm run build` | `prisma generate && next build` (DB-free production build for local & CI) |
+| `npm run build:vercel` | Optional combined `prisma generate && prisma migrate deploy && admin bootstrap && next build` |
+| `npm run db:migrate` | Run `prisma migrate deploy` explicitly against `DATABASE_URL` |
+| `npm run db:seed` | Run idempotent demo seed (`prisma/seed.ts`; blocked when `NODE_ENV=production`) |
+| `npm run deploy:migrate` | Run migrations followed by admin bootstrap before deploying |
+| `npm run start` | Serve the production build |
 | `npm run lint` | ESLint (Next.js rules and type-aware checks) |
+| `npm run lint:strict` | ESLint with `--max-warnings=0` |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Vitest unit tests |
+| `npm test` | All Vitest unit + API integration tests |
+| `npm run test:unit` | Unit tests only (`tests/unit`) |
+| `npm run test:integration` | API route integration tests only (`tests/integration`) |
 | `npm run test:watch` | Vitest in watch mode |
-| `npm run admin:bootstrap` | Create the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (also runs during `build`) |
+| `npm run admin:bootstrap` | Create the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
 
 ## Documentation
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): data model, state machines, auth and roles, external services
-- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): Vercel setup, environment variables, database migrations, cron
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): Vercel setup, split migrations, environment variables, health check, cron
 - [`docs/AUDIT.md`](docs/AUDIT.md): known issues and limitations awaiting a decision
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): suggested improvements
 
 ## Disclaimer
 
-Generated agreements are drafts produced by an AI model. They are not legal advice, and should be reviewed by both parties (and, where appropriate, a lawyer) before signing. On-chain anchoring uses a public **testnet** and is a proof-of-existence demonstration, not a legal record.
+Generated agreements are drafts produced by an AI model. They are not legal advice, and should be reviewed by both parties (and, where appropriate, a lawyer) before signing. On-chain anchoring uses a public **testnet** and is a proof-of-existence demonstration, not a legal record. Stamp duty calculations are estimates only; official filing is performed through LHDN MyTax e-Duti Setem.
