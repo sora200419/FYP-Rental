@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { createNotification } from '@/lib/notifications';
 import { getTenantConditionsHref } from '@/lib/conditionReports';
 import {
@@ -13,9 +12,9 @@ export async function PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
@@ -67,14 +66,23 @@ export async function PATCH(
       { status: 409 },
     );
 
-  await prisma.conditionReport.update({
-    where: { id },
+  const updated = await prisma.conditionReport.updateMany({
+    where: {
+      id,
+      status: CONDITION_REPORT_COUNTER_REVIEW_STATUS,
+      reviewedById: report.reviewedById,
+    },
     data: {
       status: 'DISPUTED',
-      acknowledgedAt: new Date(),
-      acknowledgedById: session.user.id,
     },
   });
+
+  if (updated.count === 0) {
+    return NextResponse.json(
+      { error: 'This report is no longer awaiting your review.' },
+      { status: 409 },
+    );
+  }
 
   if (report.reviewedById) {
     const reportTypeLabel =

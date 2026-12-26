@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma';
 import { agreementAssistLimit, enforceLimit } from '@/lib/ratelimit';
 import { z } from 'zod';
 
+export const maxDuration = 60;
+
 const bodySchema = z.object({
   // Same ceiling the other AI calls apply.
   currentContent: z

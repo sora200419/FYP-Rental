@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
 import { z } from 'zod';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { logAudit, getIp } from '@/lib/audit';
+import { requireActiveSession } from '@/lib/authz';
 
 const bodySchema = z.object({
   suspended: z.boolean(),
@@ -15,11 +14,9 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (session.user.role !== 'ADMIN')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['ADMIN']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const parsed = bodySchema.safeParse(await request.json().catch(() => ({})));
@@ -33,13 +30,21 @@ export async function PATCH(
 
   const user = await prisma.user.findUnique({
     where: { id },
-    select: { id: true, role: true, name: true, email: true, isSuspended: true },
+    select: { id: true, role: true, name: true, email: true, isSuspended: true, deletedAt: true },
   });
 
   if (!user)
     return NextResponse.json({ error: 'User not found' }, { status: 404 });
   if (user.role === 'ADMIN')
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (user.deletedAt)
+    return NextResponse.json({ error: 'Cannot modify a deleted user' }, { status: 409 });
+  if (user.isSuspended === suspended) {
+    return NextResponse.json(
+      { error: suspended ? 'User is already suspended' : 'User is already active' },
+      { status: 409 },
+    );
+  }
 
   await prisma.user.update({
     where: { id },

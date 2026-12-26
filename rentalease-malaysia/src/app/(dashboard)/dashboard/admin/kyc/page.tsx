@@ -6,16 +6,38 @@ import { kycImageHref } from '@/lib/privateFiles';
 import { AdminNav } from '@/components/ui/AdminTabBar';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import AdminKycActions from './AdminKycActions';
+import { formatMalaysianIcInput } from '@/lib/icRedaction';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 
-
-export default async function AdminKycPage() {
+export default async function AdminKycPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
 
+  const params = await searchParams;
+  const requestedPage = parsePageParam(params.page);
+  const pageSize = 15;
+  const where = { status: 'PENDING' as const, user: { deletedAt: null } };
+
+  const total = await prisma.kycSubmission.count({ where });
+  const pagination = buildPaginationMeta({
+    total,
+    page: requestedPage,
+    pageSize,
+  });
+
   const submissions = await prisma.kycSubmission.findMany({
-    where: { status: 'PENDING' },
-    include: { user: { select: { id: true, name: true, email: true, role: true } } },
+    where,
+    include: {
+      user: { select: { id: true, name: true, email: true, role: true, icNumber: true } },
+    },
     orderBy: { submittedAt: 'asc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
   });
 
   return (
@@ -24,7 +46,7 @@ export default async function AdminKycPage() {
       <PageHeader
         eyebrow="Admin"
         title="KYC Review"
-        description="Review identity verification submissions. Compare the IC photos and selfie to approve or reject."
+        description="Review identity verification submissions. Compare the MyKad IC number, photos, and selfie to approve or reject."
       />
 
       {submissions.length === 0 ? (
@@ -39,6 +61,12 @@ export default async function AdminKycPage() {
               <div className="mb-4">
                 <p className="font-semibold text-white">{sub.user.name}</p>
                 <p className="text-xs text-white/50">{sub.user.email}</p>
+                <p className="mt-1 text-xs font-mono text-[#E8B84B]">
+                  Registered IC:{' '}
+                  {sub.user.icNumber
+                    ? formatMalaysianIcInput(sub.user.icNumber, null).formatted
+                    : 'Not provided'}
+                </p>
                 <p className="mt-0.5 text-xs text-white/40">
                   {sub.user.role} · Submitted{' '}
                   {new Date(sub.submittedAt).toLocaleDateString('en-MY', {
@@ -70,6 +98,14 @@ export default async function AdminKycPage() {
           ))}
         </div>
       )}
+
+      <PaginationNav
+        basePath="/dashboard/admin/kyc"
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="submissions"
+      />
     </div>
   );
 }

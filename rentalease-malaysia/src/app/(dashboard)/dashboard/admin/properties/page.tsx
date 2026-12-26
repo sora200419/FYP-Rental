@@ -1,54 +1,60 @@
+import Image from 'next/image';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import VerifyPropertyButton from '@/components/ui/VerifyPropertyButton';
 import RevokeButton from '@/components/ui/RevokeButton';
-import AdminTabBar from '@/components/ui/AdminTabBar';
+import AdminTabBar, { AdminNav } from '@/components/ui/AdminTabBar';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
+import { maskIcNumber } from '@/lib/icRedaction';
 
 export default async function AdminPropertiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; page?: string }>;
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/login');
 
-  const { tab } = await searchParams;
+  const { tab, page: rawPage } = await searchParams;
   const activeTab = tab === 'verified' ? 'verified' : 'pending';
+  const requestedPage = parsePageParam(rawPage);
+  const pageSize = 15;
 
-  const [unverifiedProperties, verifiedCount] = await Promise.all([
-    prisma.property.findMany({
-      where: { isVerified: false },
-      include: {
-        landlord: { select: { name: true, email: true, icNumber: true, isVerified: true } },
-        rooms: { select: { id: true } },
-        photos: { select: { imageUrl: true, caption: true }, orderBy: { order: 'asc' } },
-      },
-      orderBy: { createdAt: 'asc' },
-    }),
-    prisma.property.count({ where: { isVerified: true } }),
+  const [pendingCount, verifiedCount] = await Promise.all([
+    prisma.property.count({ where: { isVerified: false, landlord: { deletedAt: null } } }),
+    prisma.property.count({ where: { isVerified: true, landlord: { deletedAt: null } } }),
   ]);
 
-  const verifiedProperties =
-    activeTab === 'verified'
-      ? await prisma.property.findMany({
-          where: { isVerified: true },
-          include: {
-            landlord: { select: { name: true, email: true, icNumber: true, isVerified: true } },
-            rooms: { select: { id: true } },
-            photos: { select: { imageUrl: true, caption: true }, orderBy: { order: 'asc' } },
-          },
-          orderBy: { updatedAt: 'desc' },
-        })
-      : [];
+  const activeTotal = activeTab === 'pending' ? pendingCount : verifiedCount;
+  const pagination = buildPaginationMeta({
+    total: activeTotal,
+    page: requestedPage,
+    pageSize,
+  });
 
-  const displayProperties = activeTab === 'pending' ? unverifiedProperties : verifiedProperties;
+  const displayProperties = await prisma.property.findMany({
+    where: {
+      isVerified: activeTab === 'verified',
+      landlord: { deletedAt: null },
+    },
+    include: {
+      landlord: { select: { name: true, email: true, icNumber: true, isVerified: true } },
+      rooms: { select: { id: true } },
+      photos: { select: { imageUrl: true, caption: true }, orderBy: { order: 'asc' } },
+    },
+    orderBy: activeTab === 'pending' ? { createdAt: 'asc' } : { updatedAt: 'desc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
 
   return (
     <div className="max-w-3xl">
+      <AdminNav active="properties" />
       <PageHeader
         eyebrow="Admin"
         title="Property Verification"
@@ -57,7 +63,7 @@ export default async function AdminPropertiesPage({
 
       <AdminTabBar
         activeTab={activeTab}
-        pendingCount={unverifiedProperties.length}
+        pendingCount={pendingCount}
         verifiedCount={verifiedCount}
       />
 
@@ -125,7 +131,7 @@ export default async function AdminPropertiesPage({
                       </p>
                       <p className="text-xs text-white/40">{property.landlord.email}</p>
                       {property.landlord.icNumber && (
-                        <p className="text-xs text-white/40">IC: {property.landlord.icNumber}</p>
+                        <p className="text-xs text-white/40">IC: {maskIcNumber(property.landlord.icNumber)}</p>
                       )}
                       <span
                         className={`inline-block text-xs font-medium px-2 py-0.5 rounded-full mt-1 ${
@@ -148,10 +154,12 @@ export default async function AdminPropertiesPage({
                     {property.photos.length > 1 && (
                       <div className="mt-3 flex gap-1.5">
                         {property.photos.slice(1, 5).map((photo, i) => (
-                          <img
+                          <Image
                             key={i}
                             src={photo.imageUrl}
                             alt={photo.caption ?? `Photo ${i + 2}`}
+                            width={64}
+                            height={48}
                             className="h-12 w-16 rounded object-cover flex-shrink-0"
                           />
                         ))}
@@ -176,6 +184,15 @@ export default async function AdminPropertiesPage({
           })}
         </div>
       )}
+
+      <PaginationNav
+        basePath="/dashboard/admin/properties"
+        params={{ tab: activeTab }}
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="properties"
+      />
     </div>
   );
 }

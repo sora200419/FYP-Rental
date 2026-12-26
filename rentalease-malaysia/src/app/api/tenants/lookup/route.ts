@@ -1,19 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { enforceLimit, tenantLookupRateLimit } from '@/lib/ratelimit';
 import { normalizeEmail } from '@/lib/emailAddress';
+import { requireActiveSession } from '@/lib/authz';
 
 export async function GET(request: NextRequest) {
-  const session = await getServerSession(authOptions);
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
-  if (!session) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
-
-  if (session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const landlord = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { isVerified: true },
+  });
+  if (!landlord?.isVerified) {
+    return NextResponse.json(
+      { error: 'Please complete identity verification before inviting tenants.' },
+      { status: 403 },
+    );
   }
 
   const { allowed, message } = await enforceLimit(

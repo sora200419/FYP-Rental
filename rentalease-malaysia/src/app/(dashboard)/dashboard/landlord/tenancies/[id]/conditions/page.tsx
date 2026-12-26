@@ -1,4 +1,3 @@
-// src/app/(dashboard)/dashboard/landlord/tenancies/[id]/conditions/page.tsx
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
@@ -9,7 +8,10 @@ import ConditionReportCard from '@/components/ui/ConditionReportCard';
 import ConditionPhotoUploader from '@/components/ui/ConditionPhotoUploader';
 import CreateConditionReport from '@/components/ui/CreateConditionReport';
 import ConditionChecklistEditor from '@/components/ui/ConditionChecklistEditor';
-import { isConditionReportLocked } from '@/lib/conditionReportWorkflow';
+import {
+  canEditConditionChecklist,
+  canUploadConditionPhoto,
+} from '@/lib/conditionReportWorkflow';
 
 export default async function LandlordConditionsPage({
   params,
@@ -28,7 +30,6 @@ export default async function LandlordConditionsPage({
     include: {
       room: {
         include: {
-          // We need the property for address/city display in the breadcrumb
           property: { select: { address: true, city: true } },
         },
       },
@@ -38,13 +39,21 @@ export default async function LandlordConditionsPage({
 
   if (!tenancy) redirect(await getDeletedTenancyRedirectUrl(tenancyId, session.user.id));
 
-  const reports = await prisma.conditionReport.findMany({
+  const allReports = await prisma.conditionReport.findMany({
     where: { tenancyId },
     include: {
       createdBy: { select: { id: true, name: true, role: true } },
       reviewedBy: { select: { id: true, name: true } },
       photos: {
-        select: { id: true, room: true, imageUrl: true, caption: true, uploadedById: true },
+        select: {
+          id: true,
+          room: true,
+          imageUrl: true,
+          caption: true,
+          uploadedById: true,
+          capturedAt: true,
+          cameraModel: true,
+        },
         orderBy: { createdAt: 'asc' },
       },
       checklistItems: { orderBy: { area: 'asc' } },
@@ -52,13 +61,20 @@ export default async function LandlordConditionsPage({
     orderBy: { createdAt: 'desc' },
   });
 
-  const moveInExists = reports.some((r) => r.type === 'MOVE_IN')
-  const moveOutExists = reports.some((r) => r.type === 'MOVE_OUT')
-  const canCompare = moveInExists && moveOutExists
+  const reports = allReports.filter(
+    (r) => !(r.status === 'DRAFT' && r.createdBy.id !== session.user.id),
+  );
+
+  const moveInExists = reports.some((r) => r.type === 'MOVE_IN');
+  const moveOutExists = reports.some((r) => r.type === 'MOVE_OUT');
+  const canCompare = moveInExists && moveOutExists;
+  const tenantDisplayName =
+    tenancy.leasePartyType === 'CORPORATE' && tenancy.companyName
+      ? tenancy.companyName
+      : tenancy.tenant.name;
 
   return (
     <div className="max-w-4xl">
-      {/* Breadcrumb — address now lives at tenancy.room.property.address */}
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link
           href="/dashboard/landlord/tenancies"
@@ -77,7 +93,6 @@ export default async function LandlordConditionsPage({
         <span className="text-white/70 font-medium">Condition Reports</span>
       </div>
 
-      {/* Header */}
       <div className="flex flex-col gap-4 mb-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-white">
@@ -85,7 +100,7 @@ export default async function LandlordConditionsPage({
           </h1>
           <p className="text-white/50 text-sm mt-1">
             {tenancy.room.property.address}, {tenancy.room.property.city}{' '}
-            &middot; Tenant: {tenancy.tenant.name}
+            &middot; Tenant: {tenantDisplayName}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -129,9 +144,17 @@ export default async function LandlordConditionsPage({
       ) : (
         <div className="space-y-6">
           {reports.map((report) => {
-            const isLocked = isConditionReportLocked(report.status);
-            const isCreator = report.createdBy.id === session.user.id;
-            const showChecklist = isCreator && ['DRAFT', 'CORRECTION_REQUESTED'].includes(report.status) && report.type !== 'INSPECTION';
+            const showUploader = canUploadConditionPhoto({
+              status: report.status,
+              createdById: report.createdBy.id,
+              currentUserId: session.user.id,
+            });
+            const showChecklist = canEditConditionChecklist({
+              type: report.type,
+              status: report.status,
+              createdById: report.createdBy.id,
+              currentUserId: session.user.id,
+            });
             return (
               <div key={report.id} className="space-y-3">
                 <ConditionReportCard
@@ -141,6 +164,9 @@ export default async function LandlordConditionsPage({
                   notes={report.notes}
                   correctionNote={report.correctionNote}
                   counterNote={report.counterNote}
+                  electricityMeterKwh={report.electricityMeterKwh !== null ? Number(report.electricityMeterKwh) : null}
+                  waterMeterM3={report.waterMeterM3 !== null ? Number(report.waterMeterM3) : null}
+                  meterNotes={report.meterNotes}
                   createdAt={report.createdAt.toISOString()}
                   createdByName={report.createdBy.name}
                   createdByRole={report.createdBy.role}
@@ -148,14 +174,22 @@ export default async function LandlordConditionsPage({
                   reviewedAt={report.reviewedAt?.toISOString() ?? null}
                   reviewedById={report.reviewedById}
                   reviewedByName={report.reviewedBy?.name ?? null}
-                  photos={report.photos}
+                  photos={report.photos.map((p) => ({
+                    id: p.id,
+                    room: p.room,
+                    imageUrl: p.imageUrl,
+                    caption: p.caption,
+                    uploadedById: p.uploadedById,
+                    capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
+                    cameraModel: p.cameraModel,
+                  }))}
                   checklistItems={report.checklistItems.map((i) => ({
                     area: i.area,
                     completionReason: i.completionReason,
                   }))}
                   currentUserId={session.user.id}
                 />
-                {!isLocked && <ConditionPhotoUploader reportId={report.id} />}
+                {showUploader && <ConditionPhotoUploader reportId={report.id} />}
                 {showChecklist && (
                   <ConditionChecklistEditor
                     reportId={report.id}

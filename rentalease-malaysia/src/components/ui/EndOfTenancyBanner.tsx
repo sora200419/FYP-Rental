@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { getTenantConditionsHref } from '@/lib/conditionReports';
 import { getDepositSettlementEntry } from '@/lib/depositSettlementWorkflow';
 
 interface EndOfTenancyBannerProps {
@@ -10,6 +11,8 @@ interface EndOfTenancyBannerProps {
   hasMoveOutReport: boolean;
   acknowledgedMoveOut: boolean;
   depositRefundStatus: string | null;
+  tenancyStatus?: string;
+  depositAmount?: number | string | null;
 }
 
 export function EndOfTenancyBanner({
@@ -19,12 +22,16 @@ export function EndOfTenancyBanner({
   hasMoveOutReport,
   acknowledgedMoveOut,
   depositRefundStatus,
+  tenancyStatus,
+  depositAmount,
 }: EndOfTenancyBannerProps) {
   const urgency = daysLeft <= 7 ? 'red' : daysLeft <= 14 ? 'amber' : 'blue';
   const depositSettlementEntry = getDepositSettlementEntry({
     role,
     acknowledgedMoveOut,
     depositRefundStatus,
+    tenancyStatus,
+    depositAmount,
   });
 
   const colorClasses = {
@@ -56,7 +63,7 @@ export function EndOfTenancyBanner({
               href={`/dashboard/landlord/tenancies/${tenancyId}/terminate`}
               className="text-xs font-semibold bg-white/10 hover:bg-white/20 border border-current rounded-lg px-3 py-1.5 transition-colors"
             >
-              End by Mutual Agreement
+              Terminate Tenancy
             </Link>
           </>
         )}
@@ -66,7 +73,7 @@ export function EndOfTenancyBanner({
             href={
               role === 'LANDLORD'
                 ? `/dashboard/landlord/tenancies/${tenancyId}/conditions`
-                : `/dashboard/tenant/conditions`
+                : getTenantConditionsHref(tenancyId)
             }
             className="text-xs font-semibold bg-white/10 hover:bg-white/20 border border-current rounded-lg px-3 py-1.5 transition-colors"
           >

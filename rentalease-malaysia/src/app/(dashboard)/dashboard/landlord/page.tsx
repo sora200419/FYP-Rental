@@ -7,9 +7,8 @@ import Link from 'next/link';
 import { DashboardBanners } from '@/components/ui/DashboardBanners';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { AttentionHero, PageHeader, SectionCard, StatCard } from '@/components/ui/RedesignPrimitives';
-import { triggerEndingSoonNotifications } from '@/lib/endingSoonNotifications';
 import { getDashboardAttention, getPropertyCover } from '@/lib/uiRedesign';
-import { toLanguage } from '@/lib/i18n';
+import { statusLabel, t, toLanguage } from '@/lib/i18n';
 
 export default async function LandlordDashboard() {
   const session = await getServerSession(authOptions);
@@ -18,16 +17,16 @@ export default async function LandlordDashboard() {
   if (session.user.role !== 'LANDLORD') redirect('/dashboard/tenant');
 
   const landlordId = session.user.id;
-
-  void triggerEndingSoonNotifications(landlordId, 'LANDLORD');
-
+  const lang = toLanguage(session.user.language);
   const now = new Date();
 
   const [
     properties,
     recentTenancies,
+    invitedTenancies,
     pendingChangesRequested,
-    pendingPaymentVerifications,
+    pendingRentVerifications,
+    pendingDepositVerifications,
     unacknowledgedConditionReports,
     activeRentPayments,
     overduePayments,
@@ -78,6 +77,13 @@ export default async function LandlordDashboard() {
       take: 10,
     }),
 
+    prisma.tenancy.count({
+      where: {
+        status: 'INVITED',
+        room: { property: { landlordId } },
+      },
+    }),
+
     prisma.agreement.count({
       where: {
         status: 'NEGOTIATING',
@@ -92,11 +98,31 @@ export default async function LandlordDashboard() {
       },
     }),
 
+    prisma.tenancy.count({
+      where: {
+        depositStatus: 'UNDER_REVIEW',
+        depositAmount: { gt: 0 },
+        status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] },
+        room: { property: { landlordId } },
+      },
+    }),
+
     prisma.conditionReport.count({
       where: {
-        acknowledgedAt: null,
         tenancy: { room: { property: { landlordId } } },
-        createdBy: { role: 'TENANT' },
+        OR: [
+          {
+            status: { in: ['SUBMITTED', 'PENDING_REVIEW'] },
+            createdBy: { role: 'TENANT' },
+          },
+          {
+            status: 'COUNTER_EVIDENCE_ADDED',
+            AND: [
+              { reviewedById: { not: null } },
+              { reviewedById: { not: landlordId } },
+            ],
+          },
+        ],
       },
     }),
 
@@ -137,7 +163,7 @@ export default async function LandlordDashboard() {
       sum + p.rooms.filter((r) => r.tenancies.some((t) => t.status === 'ACTIVE')).length,
     0,
   );
-  const invitedTenancies = recentTenancies.filter((t) => t.status === 'INVITED').length;
+  const pendingPaymentVerifications = pendingRentVerifications + pendingDepositVerifications;
   const confirmedIncome30d = activeRentPayments.reduce((s, p) => s + Number(p.amount), 0);
   const totalOverdue = overduePayments.reduce((s, p) => s + Number(p.amount), 0);
   const occupancyRate = totalRooms > 0 ? Math.round((activeRooms / totalRooms) * 100) : 0;
@@ -146,20 +172,22 @@ export default async function LandlordDashboard() {
     pendingPaymentVerifications,
     pendingAgreementReviews: pendingChangesRequested,
     unacknowledgedConditionReports,
-  }, toLanguage(session.user.language));
+  }, lang);
   const primaryHref =
     pendingPaymentVerifications > 0
       ? '/dashboard/landlord/payments'
       : pendingChangesRequested > 0
+      ? '/dashboard/landlord/tenancies'
+      : unacknowledgedConditionReports > 0
       ? '/dashboard/landlord/tenancies'
       : '/dashboard/landlord/properties';
 
   return (
     <div>
       <PageHeader
-        eyebrow="Landlord command center"
-        title={`Welcome back, ${session.user.name}`}
-        description="Manage income, tenant progress, and property readiness from one queue."
+        eyebrow={t('landlord_dashboard_eyebrow', lang)}
+        title={t('dashboard_welcome', lang, { name: session.user.name ?? '' })}
+        description={t('landlord_dashboard_desc', lang)}
         action={
           <div className="flex flex-wrap gap-2">
             {isVerified && (
@@ -168,13 +196,13 @@ export default async function LandlordDashboard() {
                   href="/dashboard/landlord/properties/new"
                   className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-bold text-[#1C2740] transition-opacity hover:opacity-90"
                 >
-                  Add Property
+                  {t('landlord_add_property', lang)}
                 </Link>
                 <Link
                   href="/dashboard/landlord/tenancies/new"
                   className="inline-flex items-center gap-2 rounded-lg border border-[rgba(196,154,60,0.25)] bg-[rgba(196,154,60,0.08)] px-4 py-2.5 text-sm font-semibold text-[#C49A3C] transition-colors hover:bg-[rgba(196,154,60,0.15)]"
                 >
-                  Invite Tenant
+                  {t('landlord_invite_tenant', lang)}
                 </Link>
               </>
             )}
@@ -182,14 +210,14 @@ export default async function LandlordDashboard() {
               href="/dashboard/landlord/payments"
               className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white/60 transition-colors hover:bg-white/10"
             >
-              View Payments
+              {t('landlord_view_payments', lang)}
             </Link>
           </div>
         }
       />
 
       <DashboardBanners
-        lang={toLanguage(session.user.language)}
+        lang={lang}
         role="LANDLORD"
         pendingChangesRequested={pendingChangesRequested}
         pendingPaymentVerifications={pendingPaymentVerifications}
@@ -203,28 +231,30 @@ export default async function LandlordDashboard() {
         href={primaryHref}
         secondary={
           <div className="space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#C49A3C]">Priority queue</p>
-            <PriorityLink href="/dashboard/landlord/payments" label="Payment proofs" value={pendingPaymentVerifications} />
-            <PriorityLink href="/dashboard/landlord/tenancies" label="Agreement reviews" value={pendingChangesRequested} />
-            <PriorityLink href="/dashboard/landlord/properties" label="Condition reports" value={unacknowledgedConditionReports} />
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#C49A3C]">
+              {t('landlord_priority_queue', lang)}
+            </p>
+            <PriorityLink href="/dashboard/landlord/payments" label={t('landlord_queue_payments', lang)} value={pendingPaymentVerifications} />
+            <PriorityLink href="/dashboard/landlord/tenancies" label={t('landlord_queue_agreements', lang)} value={pendingChangesRequested} />
+            <PriorityLink href="/dashboard/landlord/tenancies" label={t('landlord_queue_conditions', lang)} value={unacknowledgedConditionReports} />
           </div>
         }
       />
 
       <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
-          label="Income 30d"
+          label={t('landlord_stat_income', lang)}
           value={`RM ${confirmedIncome30d.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`}
           tone="green"
         />
         <StatCard
-          label="Overdue"
+          label={t('landlord_stat_overdue', lang)}
           value={`RM ${totalOverdue.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`}
           tone={totalOverdue > 0 ? 'red' : 'default'}
         />
-        <StatCard label="Occupancy" value={`${occupancyRate}%`} detail={`${activeRooms} / ${totalRooms} rooms`} tone="blue" />
+        <StatCard label={t('landlord_stat_occupancy', lang)} value={`${occupancyRate}%`} detail={`${activeRooms} / ${totalRooms} rooms`} tone="blue" />
         <StatCard
-          label="Pending invites"
+          label={t('landlord_stat_invites', lang)}
           value={invitedTenancies}
           detail={`${properties.length} properties`}
           tone={invitedTenancies > 0 ? 'amber' : 'default'}
@@ -234,16 +264,16 @@ export default async function LandlordDashboard() {
       {recentTenancies.length > 0 ? (
         <div className="mb-8">
           <SectionCard
-            title="Active & pending tenancies"
+            title={t('landlord_section_tenancies', lang)}
             action={
               <Link href="/dashboard/landlord/tenancies" className="text-sm font-medium text-[#C49A3C] hover:text-[#E8B84B]">
-                View all
+                {t('landlord_view_all', lang)}
               </Link>
             }
           >
             <div className="divide-y divide-[rgba(255,255,255,0.05)]">
               {recentTenancies.map((tenancy) => (
-                <TenancyRow key={tenancy.id} tenancy={tenancy} />
+                <TenancyRow key={tenancy.id} tenancy={tenancy} lang={lang} />
               ))}
             </div>
           </SectionCard>
@@ -251,21 +281,27 @@ export default async function LandlordDashboard() {
       ) : (
         <div className="mb-8 rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-12 text-center">
           <p className="text-sm text-white/40">
-            No active tenancies yet.{' '}
-            <Link href="/dashboard/landlord/tenancies/new" className="text-[#C49A3C] hover:text-[#E8B84B]">
-              Invite a tenant
-            </Link>{' '}
-            to get started.
+            {isVerified ? (
+              <>
+                No active tenancies yet.{' '}
+                <Link href="/dashboard/landlord/tenancies/new" className="text-[#C49A3C] hover:text-[#E8B84B]">
+                  {t('landlord_invite_tenant', lang)}
+                </Link>{' '}
+                to get started.
+              </>
+            ) : (
+              'No active tenancies yet. Complete your identity verification before inviting tenants.'
+            )}
           </p>
         </div>
       )}
 
       {properties.length > 0 && (
         <SectionCard
-          title="Your properties"
+          title={t('landlord_section_properties', lang)}
           action={
             <Link href="/dashboard/landlord/properties" className="text-sm font-medium text-[#C49A3C] hover:text-[#E8B84B]">
-              View all
+              {t('landlord_view_all', lang)}
             </Link>
           }
         >
@@ -300,7 +336,7 @@ export default async function LandlordDashboard() {
                       href={`/dashboard/landlord/properties/${property.id}`}
                       className="mt-3 inline-flex text-xs font-semibold text-[#C49A3C] hover:text-[#E8B84B]"
                     >
-                      Manage &rarr;
+                      {t('landlord_manage', lang)}
                     </Link>
                   </div>
                 </div>
@@ -349,7 +385,22 @@ const STATUS_PILL: Record<string, string> = {
   TERMINATED: `${PILL_BASE} bg-[rgba(248,113,113,0.12)] text-[#f87171] border border-[rgba(248,113,113,0.3)]`,
 };
 
-function TenancyRow({ tenancy }: { tenancy: ReturnType<typeof buildTenancyRow> }) {
+type TenancyRowItem = {
+  id: string;
+  status: string;
+  tenant: { id: string; name: string; email: string };
+  room: { property: { id: string; address: string; city: string } };
+  agreement: { id: string; status: string } | null;
+  rentPayments: { id: string }[];
+};
+
+function TenancyRow({
+  tenancy,
+  lang,
+}: {
+  tenancy: TenancyRowItem;
+  lang: 'en' | 'ms';
+}) {
   const hasProofToVerify = tenancy.rentPayments.length > 0;
 
   return (
@@ -363,27 +414,16 @@ function TenancyRow({ tenancy }: { tenancy: ReturnType<typeof buildTenancyRow> }
       <div className="ml-4 flex shrink-0 items-center gap-3">
         {hasProofToVerify && (
           <span className="inline-flex items-center rounded-full bg-[rgba(251,191,36,0.12)] px-2.5 py-0.5 text-xs font-medium text-[#facc15] border border-[rgba(251,191,36,0.3)]">
-            Proof to verify
+            {t('landlord_proof_to_verify', lang)}
           </span>
         )}
         <span className={STATUS_PILL[tenancy.status] ?? `${PILL_BASE} bg-white/5 text-white/30`}>
-          {tenancy.status}
+          {statusLabel('tenancy', tenancy.status, lang)}
         </span>
         <Link href={`/dashboard/landlord/tenancies/${tenancy.id}`} className="text-xs text-[#C49A3C] hover:text-[#E8B84B]">
-          View
+          {t('btn_view', lang)}
         </Link>
       </div>
     </div>
   );
-}
-
-function buildTenancyRow(t: unknown) {
-  return t as {
-    id: string;
-    status: string;
-    tenant: { id: string; name: string; email: string };
-    room: { property: { id: string; address: string; city: string } };
-    agreement: { id: string; status: string } | null;
-    rentPayments: { id: string }[];
-  };
 }

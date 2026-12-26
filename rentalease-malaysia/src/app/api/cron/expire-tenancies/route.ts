@@ -8,16 +8,32 @@
 //
 // Protected with CRON_SECRET. Vercel Cron sends `Authorization: Bearer <CRON_SECRET>`
 // automatically when the CRON_SECRET environment variable is set.
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { sendTenancyEndingSoonEmail } from '@/lib/email';
 import { syncRoomAvailability } from '@/lib/roomAvailability';
-import { deleteUnstartedTenancy } from '@/lib/tenancyCancellation';
+import {
+  deleteUnstartedTenancy,
+  TenancyCancellationBlockedError,
+  TenancyNotFoundError,
+} from '@/lib/tenancyCancellation';
 import { INVITATION_EXPIRY_DAYS } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { addCalendarDaysIso, malaysiaTodayIso } from '@/lib/malaysiaTime';
+
+export const maxDuration = 60;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function safeBearerEquals(header: string | null, secret: string): boolean {
+  if (!header) return false;
+  const expected = `Bearer ${secret}`;
+  const a = crypto.createHash('sha256').update(header).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 const tenancyEndingSelect = {
   id: true,
@@ -41,29 +57,43 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 });
   }
   const authHeader = request.headers.get('authorization');
-  if (authHeader !== `Bearer ${secret}`) {
+  if (!safeBearerEquals(authHeader, secret)) {
     return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
   }
 
   const now = new Date();
+  const todayMyt = malaysiaTodayIso(now);
+  const expireCutoff = new Date(`${todayMyt}T00:00:00.000Z`);
 
-  // 1. Expire tenancies whose endDate has passed, then recompute availability
-  //    for their rooms so the landlord can invite a new tenant.
+  // 1. Expire tenancies whose endDate calendar day has passed in Malaysia time,
+  //    then recompute availability per room in separate small transactions.
   const toExpire = await prisma.tenancy.findMany({
-    where: { status: 'ACTIVE', endDate: { lt: now } },
+    where: { status: 'ACTIVE', endDate: { lt: expireCutoff } },
     select: { id: true, roomId: true },
   });
 
-  if (toExpire.length > 0) {
-    await prisma.$transaction(async (tx) => {
-      await tx.tenancy.updateMany({
-        where: { id: { in: toExpire.map((t) => t.id) }, status: 'ACTIVE' },
-        data: { status: 'EXPIRED' },
-      });
-      for (const roomId of new Set(toExpire.map((t) => t.roomId))) {
+  const expiredByRoom = new Map<string, string[]>();
+  for (const t of toExpire) {
+    const list = expiredByRoom.get(t.roomId) ?? [];
+    list.push(t.id);
+    expiredByRoom.set(t.roomId, list);
+  }
+
+  let expiredCount = 0;
+  for (const [roomId, ids] of expiredByRoom.entries()) {
+    try {
+      const count = await prisma.$transaction(async (tx) => {
+        const res = await tx.tenancy.updateMany({
+          where: { id: { in: ids }, status: 'ACTIVE' },
+          data: { status: 'EXPIRED' },
+        });
         await syncRoomAvailability(tx, roomId);
-      }
-    });
+        return res.count;
+      });
+      expiredCount += count;
+    } catch (error) {
+      console.error(`[cron] Could not expire tenancies for room ${roomId}:`, error);
+    }
   }
 
   // 2. Invitations nobody answered. Recorded in the audit log under the
@@ -90,7 +120,7 @@ export async function GET(request: NextRequest) {
         reason: `Automatically removed: no response within ${INVITATION_EXPIRY_DAYS} days`,
       });
       expiredInvitations += 1;
-      await Promise.allSettled([
+      const results = await Promise.allSettled([
         createNotification(
           landlordId,
           'INVITATION_RESPONDED',
@@ -106,27 +136,45 @@ export async function GET(request: NextRequest) {
           '/dashboard/tenant',
         ),
       ]);
+      for (const r of results) {
+        if (r.status === 'rejected') {
+          console.error('[cron] Invitation-expired notification failed:', r.reason);
+        }
+      }
     } catch (error) {
+      if (
+        error instanceof TenancyNotFoundError ||
+        error instanceof TenancyCancellationBlockedError
+      ) {
+        continue;
+      }
       console.error(`[cron] Could not expire invitation ${invitation.id}:`, error);
     }
   }
 
-  // 3. Ending-soon reminders. The window is one day wide so each tenancy is
-  //    picked up exactly once per threshold by a daily run.
-  const baseUrl = process.env.NEXTAUTH_URL ?? '';
+  // 3. Ending-soon reminders aligned to Malaysia calendar days.
+  //    Skip tenancies that already have an open renewal, and de-duplicate against
+  //    retries or dashboard triggers using matching (userId, type, link, title).
+  const baseUrl = (process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
   const notifyPromises: Promise<unknown>[] = [];
   const notifiedCounts: Record<number, number> = {};
 
   for (const daysLeft of [30, 7]) {
-    const windowStart = new Date(now.getTime() + (daysLeft - 1) * DAY_MS);
-    const windowEnd = new Date(now.getTime() + daysLeft * DAY_MS);
+    const targetIso = addCalendarDaysIso(todayMyt, daysLeft);
+    const windowStart = new Date(`${targetIso}T00:00:00.000Z`);
+    const windowEnd = new Date(`${addCalendarDaysIso(targetIso, 1)}T00:00:00.000Z`);
 
     const ending = await prisma.tenancy.findMany({
-      where: { status: 'ACTIVE', endDate: { gte: windowStart, lt: windowEnd } },
+      where: {
+        status: 'ACTIVE',
+        endDate: { gte: windowStart, lt: windowEnd },
+        renewalBy: { none: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } } },
+      },
       select: tenancyEndingSelect,
     });
-    notifiedCounts[daysLeft] = ending.length;
 
+    const landlordTitle = `Tenancy ending in ${daysLeft} days`;
+    const tenantTitle = `Your tenancy ends in ${daysLeft} days`;
     const landlordMessage =
       daysLeft === 30
         ? 'A tenancy you manage is ending in 30 days. Consider offering a renewal.'
@@ -135,6 +183,8 @@ export async function GET(request: NextRequest) {
       daysLeft === 30
         ? 'Your tenancy is ending in 30 days. Contact your landlord about renewal.'
         : 'Your tenancy is ending in 7 days. Please prepare for move-out.';
+
+    let sentForWindow = 0;
 
     for (const t of ending) {
       const { address, landlord } = t.room.property;
@@ -147,31 +197,81 @@ export async function GET(request: NextRequest) {
           ? `${baseUrl}/dashboard/landlord/tenancies/${t.id}/renew`
           : `${baseUrl}${landlordLink}`;
 
-      notifyPromises.push(
-        createNotification(
-          landlord.id,
-          'TENANCY_ENDING_SOON',
-          `Tenancy ending in ${daysLeft} days`,
-          landlordMessage,
-          landlordLink,
-        ),
-        createNotification(
-          t.tenantId,
-          'TENANCY_ENDING_SOON',
-          `Your tenancy ends in ${daysLeft} days`,
-          tenantMessage,
-          tenantLink,
-        ),
-        sendTenancyEndingSoonEmail(landlord.email, landlord.name, address, daysLeft, landlordEmailLink),
-        sendTenancyEndingSoonEmail(t.tenant.email, t.tenant.name, address, daysLeft, `${baseUrl}${tenantLink}`),
-      );
+      const [existingLandlord, existingTenant] = await Promise.all([
+        prisma.notification.findFirst({
+          where: {
+            userId: landlord.id,
+            type: 'TENANCY_ENDING_SOON',
+            link: landlordLink,
+            title: landlordTitle,
+          },
+          select: { id: true },
+        }),
+        prisma.notification.findFirst({
+          where: {
+            userId: t.tenantId,
+            type: 'TENANCY_ENDING_SOON',
+            link: tenantLink,
+            title: tenantTitle,
+          },
+          select: { id: true },
+        }),
+      ]);
+
+      let notifiedAny = false;
+      if (!existingLandlord) {
+        notifiedAny = true;
+        notifyPromises.push(
+          createNotification(
+            landlord.id,
+            'TENANCY_ENDING_SOON',
+            landlordTitle,
+            landlordMessage,
+            landlordLink,
+          ),
+          sendTenancyEndingSoonEmail(
+            landlord.email,
+            landlord.name,
+            address,
+            daysLeft,
+            landlordEmailLink,
+          ),
+        );
+      }
+      if (!existingTenant) {
+        notifiedAny = true;
+        notifyPromises.push(
+          createNotification(
+            t.tenantId,
+            'TENANCY_ENDING_SOON',
+            tenantTitle,
+            tenantMessage,
+            tenantLink,
+          ),
+          sendTenancyEndingSoonEmail(
+            t.tenant.email,
+            t.tenant.name,
+            address,
+            daysLeft,
+            `${baseUrl}${tenantLink}`,
+          ),
+        );
+      }
+      if (notifiedAny) sentForWindow += 1;
+    }
+
+    notifiedCounts[daysLeft] = sentForWindow;
+  }
+
+  const results = await Promise.allSettled(notifyPromises);
+  for (const r of results) {
+    if (r.status === 'rejected') {
+      console.error('[cron] Ending-soon notification/email failed:', r.reason);
     }
   }
 
-  await Promise.allSettled(notifyPromises);
-
   return NextResponse.json({
-    expired: toExpire.length,
+    expired: expiredCount,
     expiredInvitations,
     notified30Days: notifiedCounts[30] ?? 0,
     notified7Days: notifiedCounts[7] ?? 0,

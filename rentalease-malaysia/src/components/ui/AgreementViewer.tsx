@@ -4,6 +4,7 @@ import { useMemo, useState, useRef, useEffect, type ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
 import AgreementEditor from './AgreementEditor';
 import AgreementFinalizeStep from './AgreementFinalizeStep';
+import VerifyOnSepoliaButton from './VerifyOnSepoliaButton';
 
 interface RedFlag {
   severity: 'HIGH' | 'MEDIUM' | 'LOW';
@@ -263,7 +264,7 @@ function DocumentReader({ content }: { content: string }) {
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, []);
+  }, [toc]);
 
   const scrollTo = (id: string) => {
     const ref = secElsRef.current[id];
@@ -280,7 +281,11 @@ function DocumentReader({ content }: { content: string }) {
   };
 
   const makeRef = (id: string) => (el: HTMLDivElement | null) => {
-    if (el) secElsRef.current[id] = el;
+    if (el) {
+      secElsRef.current[id] = el;
+    } else {
+      delete secElsRef.current[id];
+    }
   };
 
   return (
@@ -593,11 +598,11 @@ export default function AgreementViewer({
             <div className="flex items-center gap-3 mb-0.5">
               <div className="w-[3px] h-9 rounded-full shrink-0"
                 style={{ background: 'linear-gradient(180deg,#C49A3C,#E8B84B)' }} />
-              <h1 className="av-serif text-[28px] font-semibold tracking-tight text-gray-900 leading-tight">
+              <h1 className="av-serif text-[28px] font-semibold tracking-tight text-white leading-tight">
                 Tenancy Agreement
               </h1>
             </div>
-            <p className="text-sm text-gray-400 ml-[15px] mt-0.5">
+            <p className="text-sm text-white/55 ml-[15px] mt-0.5">
               {propertyAddress} &middot; {tenantName}
             </p>
           </div>
@@ -605,7 +610,7 @@ export default function AgreementViewer({
           <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pt-1">
             <StatusPill status={status} />
 
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-400 bg-gray-50 border border-gray-200 px-2.5 py-1.5 rounded-lg">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/60 bg-white/5 border border-white/15 px-2.5 py-1.5 rounded-lg">
               <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                   d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z" />
@@ -618,19 +623,18 @@ export default function AgreementViewer({
 
         {/* ── High-severity alert ─────────────────────────────────────── */}
         {highCount > 0 && isDraftLike && !readOnly && (
-          <div className="flex items-center gap-3 mb-4 px-4 py-3.5 rounded-xl"
-            style={{ background: 'linear-gradient(135deg,#FEF2F2,#FFF8F8)', border: '1px solid #FECACA', boxShadow: '0 2px 8px rgba(239,68,68,0.09)' }}>
-            <div className="w-9 h-9 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-              <svg className="w-4 h-4 text-red-500 av-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <div className="flex items-center gap-3 mb-4 px-4 py-3.5 rounded-xl bg-[rgba(248,113,113,0.1)] border border-[rgba(248,113,113,0.3)]">
+            <div className="w-9 h-9 rounded-full bg-[rgba(248,113,113,0.16)] flex items-center justify-center shrink-0">
+              <svg className="w-4 h-4 text-[#f87171] av-pulse" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                   d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
               </svg>
             </div>
             <div>
-              <p className="text-sm font-semibold text-red-900">
+              <p className="text-sm font-semibold text-[#fca5a5]">
                 {highCount} High-Severity {highCount === 1 ? 'Issue' : 'Issues'} Detected
               </p>
-              <p className="text-[11px] text-red-500 mt-0.5">
+              <p className="text-[11px] text-[#f87171] mt-0.5">
                 Review the Red Flags tab carefully before finalizing this agreement.
               </p>
             </div>
@@ -645,23 +649,24 @@ export default function AgreementViewer({
             {/* Horizontal tab bar — single row, no wrapping */}
             <div className="flex items-center gap-2 mb-1">
               {/* Tabs — scrollable if viewport is narrow */}
-              <div className="flex items-center gap-1 p-1 rounded-xl flex-1 min-w-0 overflow-x-auto"
-                style={{ background: 'rgba(28,39,64,0.06)', border: '1px solid rgba(28,39,64,0.08)' }}>
+              <div className="flex items-center gap-1 p-1 rounded-xl flex-1 min-w-0 overflow-x-auto bg-[#1C2740] border border-[rgba(196,154,60,0.18)]">
                 {tabs.map((tab) => (
                   <button key={tab.key} type="button" onClick={() => setActiveTab(tab.key)}
                     className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[12px] font-medium transition-all whitespace-nowrap shrink-0 ${
                       activeTab === tab.key
-                        ? 'text-gray-900'
-                        : 'text-gray-500 hover:text-gray-700'
-                    }`}
-                    style={activeTab === tab.key ? {
-                      background: 'white',
-                      boxShadow: '0 1px 3px rgba(0,0,0,0.1), 0 0 0 1px rgba(0,0,0,0.04)',
-                    } : {}}>
+                        ? 'bg-[rgba(196,154,60,0.18)] text-[#E8B84B] border border-[rgba(196,154,60,0.3)]'
+                        : 'text-white/60 hover:text-white hover:bg-white/5 border border-transparent'
+                    }`}>
                     {TAB_ICONS[tab.key]}
                     <span>{tab.label}</span>
                     {tab.badge !== undefined && tab.badge > 0 && (
-                      <span className="bg-red-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none ml-0.5">
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none ml-0.5 ${
+                          tab.key === 'history'
+                            ? 'bg-white/10 text-white/70'
+                            : 'bg-red-500 text-white'
+                        }`}
+                      >
                         {tab.badge}
                       </span>
                     )}
@@ -670,12 +675,11 @@ export default function AgreementViewer({
               </div>
 
               {/* Language toggle — always on the right, never wraps */}
-              <div className="flex items-center rounded-xl p-1 shrink-0 text-[11px] font-semibold"
-                style={{ background: 'rgba(28,39,64,0.06)', border: '1px solid rgba(28,39,64,0.08)' }}>
+              <div className="flex items-center rounded-xl p-1 shrink-0 text-[11px] font-semibold bg-[#1C2740] border border-[rgba(196,154,60,0.18)]">
                 {(['en', 'ms'] as const).map((lang) => (
                   <button key={lang} type="button" onClick={() => setDisplayLanguage(lang)}
                     className={`px-4 py-1.5 rounded-lg transition-all ${
-                      displayLanguage === lang ? 'bg-white shadow text-gray-900' : 'text-gray-500 hover:text-gray-700'
+                      displayLanguage === lang ? 'bg-[rgba(196,154,60,0.18)] text-[#E8B84B]' : 'text-white/60 hover:text-white'
                     }`}>
                     {lang === 'en' ? 'EN' : 'BM'}
                   </button>
@@ -684,7 +688,7 @@ export default function AgreementViewer({
             </div>
 
             {/* Bilingual scope hint — single muted line, no banner */}
-            <p className="text-[10px] text-gray-400 mb-3 mt-1.5 pl-1">
+            <p className="text-[10px] text-white/45 mb-3 mt-1.5 pl-1">
               EN / BM applies to Plain Language &amp; Red Flags only — legal agreement text is English only.
             </p>
 
@@ -816,8 +820,8 @@ export default function AgreementViewer({
               )}
 
               {/* ── Edit Agreement ── */}
-              {activeTab === 'edit' && showEditTab && (
-                <div className="p-6 md:p-8">
+              {showEditTab && (
+                <div className={activeTab === 'edit' ? 'p-6 md:p-8' : 'hidden'}>
                   <div className="mb-5 pb-4 av-doc-divider border-b">
                     <h2 className="av-serif text-[22px] font-semibold text-gray-900 mb-1">Edit Agreement</h2>
                     <p className="text-sm text-gray-500">
@@ -1163,6 +1167,7 @@ export default function AgreementViewer({
                   ) : (
                     <p className="text-[11px] text-gray-500 mt-0.5">Blockchain anchoring is still in progress.</p>
                   )}
+                  <VerifyOnSepoliaButton agreementId={agreementId} />
                 </div>
               </div>
             </div>

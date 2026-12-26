@@ -1,10 +1,13 @@
 // src/app/api/tenancies/[id]/respond/route.ts
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { canLegallySignCorporateAgreement } from '@/lib/corporate-tenancy-access';
 import { prisma } from '@/lib/prisma';
-import { deleteUnstartedTenancy } from '@/lib/tenancyCancellation';
+import { requireActiveSession } from '@/lib/authz';
+import {
+  deleteUnstartedTenancy,
+  TenancyCancellationBlockedError,
+  TenancyNotFoundError,
+} from '@/lib/tenancyCancellation';
 import { createNotification } from '@/lib/notifications';
 import { getIp } from '@/lib/audit';
 
@@ -12,25 +15,24 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'TENANT') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
-  let body: { action: string };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
-  const { action } = body;
+  const action =
+    body && typeof body === 'object' ? (body as { action?: unknown }).action : undefined;
 
-  if (!['ACCEPT', 'DECLINE'].includes(action)) {
+  if (typeof action !== 'string' || !['ACCEPT', 'DECLINE'].includes(action)) {
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
   }
 
-  // Verify tenancy exists and belongs to this tenant
   const tenancy = await prisma.tenancy.findUnique({
     where: { id },
     include: {
@@ -104,31 +106,46 @@ export async function PATCH(
       );
     }
 
-    await prisma.tenancy.update({
-      where: { id },
+    const accepted = await prisma.tenancy.updateMany({
+      where: { id, status: 'INVITED' },
       data: { status: 'PENDING' },
     });
+
+    if (accepted.count === 0) {
+      return NextResponse.json(
+        { error: 'This invitation has already been responded to' },
+        { status: 409 },
+      );
+    }
 
     await createNotification(
       landlordId,
       'INVITATION_RESPONDED',
       'Tenant accepted your invitation',
       `${responderName} accepted the tenancy invitation for ${propertyAddress}.`,
-      '/dashboard/landlord',
+      `/dashboard/landlord/tenancies/${id}`,
     );
 
     return NextResponse.json({ ok: true, status: 'PENDING' });
   }
 
-  // DECLINE — delete the tenancy (it was never accepted; no financial records attached)
-  // and free the room so the landlord can re-invite another tenant.
-  await deleteUnstartedTenancy({
-    tenancyId: id,
-    actorId: session.user.id,
-    action: 'TENANCY_DECLINED',
-    reason: 'DECLINED',
-    ipAddress: getIp(request),
-  });
+  try {
+    await deleteUnstartedTenancy({
+      tenancyId: id,
+      actorId: session.user.id,
+      action: 'TENANCY_DECLINED',
+      reason: 'DECLINED',
+      ipAddress: getIp(request),
+    });
+  } catch (err) {
+    if (err instanceof TenancyNotFoundError) {
+      return NextResponse.json({ error: err.message }, { status: 404 });
+    }
+    if (err instanceof TenancyCancellationBlockedError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
 
   await createNotification(
     landlordId,

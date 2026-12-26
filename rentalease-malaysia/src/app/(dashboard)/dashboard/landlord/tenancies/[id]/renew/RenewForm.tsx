@@ -13,23 +13,23 @@ interface Props {
 export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRent, currentDepositAmount }: Props) {
   const router = useRouter();
 
-  // Default: new term starts day after current end, runs 12 months
-  const defaultStart = new Date(currentEndDate);
-  defaultStart.setDate(defaultStart.getDate() + 1);
-  const defaultEnd = new Date(defaultStart);
-  defaultEnd.setFullYear(defaultEnd.getFullYear() + 1);
+  // Default: new term starts day after current end (or today in MYT if already expired),
+  // and runs exactly 12 calendar months (start + 1 year - 1 day) so 12 monthly payments are generated.
+  const toUtcDateInput = (d: Date) => d.toISOString().slice(0, 10);
+  const [ey, em, ed] = currentEndDate.slice(0, 10).split('-').map(Number);
+  const nextDayAfterCurrentEnd = toUtcDateInput(new Date(Date.UTC(ey, em - 1, ed + 1)));
 
-  const toDateInput = (d: Date) => {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
-
-  const _d = new Date();
-  const today = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, '0')}-${String(_d.getDate()).padStart(2, '0')}`;
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kuala_Lumpur',
+  }).format(new Date());
   const minimumRenewalStart =
-    toDateInput(defaultStart) > today ? toDateInput(defaultStart) : today;
+    nextDayAfterCurrentEnd > today ? nextDayAfterCurrentEnd : today;
 
-  const [startDate, setStartDate] = useState(toDateInput(defaultStart));
-  const [endDate, setEndDate] = useState(toDateInput(defaultEnd));
+  const [sy, sm, sd] = minimumRenewalStart.split('-').map(Number);
+  const defaultEnd = toUtcDateInput(new Date(Date.UTC(sy + 1, sm - 1, sd - 1)));
+
+  const [startDate, setStartDate] = useState(minimumRenewalStart);
+  const [endDate, setEndDate] = useState(defaultEnd);
   const [monthlyRent, setMonthlyRent] = useState(String(currentMonthlyRent));
   const [depositAmount, setDepositAmount] = useState(String(currentDepositAmount));
   const [submitting, setSubmitting] = useState(false);
@@ -41,7 +41,11 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
     setError(null);
 
     if (startDate < minimumRenewalStart) {
-      setError('Renewal must start after the current tenancy end date.');
+      setError(
+        minimumRenewalStart === today
+          ? 'Renewal start date cannot be in the past.'
+          : 'Renewal must start after the current tenancy end date.',
+      );
       setSubmitting(false);
       return;
     }

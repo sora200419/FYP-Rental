@@ -1,73 +1,84 @@
 // POST /api/tenancies/[id]/terminate
-// Serve a formal notice to terminate. Landlord or tenant can call this.
-// Immediately marks tenancy as TERMINATED with a reason and timestamp.
+// Serve a formal notice to terminate an ACTIVE tenancy. Restricted to landlords;
+// always uses the server timestamp so past-due or today-due rent cannot be waived.
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { syncRoomAvailability } from '@/lib/roomAvailability';
 import { createNotification } from '@/lib/notifications';
 import { z } from 'zod';
-import { validateImmediateTerminationDate } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { requireActiveSession } from '@/lib/authz';
+import { startOfNextMalaysiaDayUtcDate } from '@/lib/malaysiaTime';
 
 const terminateSchema = z.object({
-  reason: z.string().min(10, 'Please provide a reason (at least 10 characters)'),
-  terminationDate: z.string().datetime().optional(), // defaults to now
+  reason: z
+    .string()
+    .trim()
+    .min(10, 'Please provide a reason (at least 10 characters)')
+    .max(2000, 'Reason must be at most 2000 characters'),
 });
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
   const tenancy = await prisma.tenancy.findFirst({
     where: {
       id,
-      status: { in: ['ACTIVE', 'EXPIRED'] },
-      ...(session.user.role === 'LANDLORD'
-        ? { room: { property: { landlordId: session.user.id } } }
-        : { tenantId: session.user.id }),
+      status: 'ACTIVE',
+      room: { property: { landlordId: session.user.id } },
     },
     select: {
       id: true,
       tenantId: true,
       roomId: true,
-      room: { select: { property: { select: { landlordId: true } } } },
     },
   });
 
-  if (!tenancy) return NextResponse.json({ error: 'Tenancy not found or already terminated' }, { status: 404 });
+  if (!tenancy) {
+    return NextResponse.json(
+      { error: 'Active tenancy not found or already terminated' },
+      { status: 404 },
+    );
+  }
 
   let body: unknown;
-  try { body = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
 
   const parsed = terminateSchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
+  }
 
-  const at = parsed.data.terminationDate ? new Date(parsed.data.terminationDate) : new Date();
-  const validationError = validateImmediateTerminationDate(at);
-  if (validationError)
-    return NextResponse.json({ error: validationError }, { status: 400 });
+  const at = new Date();
+  const waiveAfter = startOfNextMalaysiaDayUtcDate(at);
 
-  await prisma.$transaction(async (tx) => {
-    await tx.tenancy.update({
-      where: { id },
+  const terminated = await prisma.$transaction(async (tx) => {
+    const res = await tx.tenancy.updateMany({
+      where: { id, status: 'ACTIVE' },
       data: {
         status: 'TERMINATED',
         terminatedAt: at,
         terminatedReason: parsed.data.reason,
       },
     });
+    if (res.count === 0) return false;
+
     await tx.rentPayment.updateMany({
       where: {
         tenancyId: id,
         status: 'PENDING',
-        dueDate: { gt: at },
+        dueDate: { gte: waiveAfter },
       },
       data: {
         status: 'WAIVED',
@@ -77,28 +88,22 @@ export async function POST(
     });
     // Only frees the room if nothing else (e.g. a pending renewal) holds it.
     await syncRoomAvailability(tx, tenancy.roomId);
+    return true;
   });
 
-  // Notify the other party (non-blocking)
-  const isLandlord = session.user.role === 'LANDLORD';
-  const notifyUserId = isLandlord
-    ? tenancy.tenantId
-    : tenancy.room.property.landlordId;
-  const notifyTitle = isLandlord
-    ? 'Landlord has served notice to quit'
-    : 'Tenant has served notice to quit';
-  const notifyBody = isLandlord
-    ? `Your landlord has served a formal notice to terminate the tenancy. Reason: ${parsed.data.reason}`
-    : `Your tenant has served a formal notice to terminate the tenancy. Reason: ${parsed.data.reason}`;
+  if (!terminated) {
+    return NextResponse.json(
+      { error: 'Tenancy is no longer active.' },
+      { status: 409 },
+    );
+  }
 
-  createNotification(
-    notifyUserId,
+  await createNotification(
+    tenancy.tenantId,
     'MUTUAL_TERMINATION_RESPONDED',
-    notifyTitle,
-    notifyBody,
-    isLandlord
-      ? tenantTenancyHref(id)
-      : `/dashboard/landlord/tenancies/${id}`,
+    'Landlord has served notice to quit',
+    `Your landlord has served a formal notice to terminate the tenancy. Reason: ${parsed.data.reason}`,
+    tenantTenancyHref(id),
   );
 
   return NextResponse.json({ message: 'Tenancy terminated' });

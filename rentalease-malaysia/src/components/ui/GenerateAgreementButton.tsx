@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { safeParseJson } from '@/lib/safeJson';
 
 interface Props {
   tenancyId: string;
@@ -29,10 +30,13 @@ export default function GenerateAgreementButton({
         body: JSON.stringify({ tenancyId }),
       });
 
-      const result = await response.json();
+      const result = await safeParseJson<{ error?: string }>(response);
 
-      if (!response.ok) {
-        setError(result.error || 'Generation failed. Please try again.');
+      if (!response.ok || !result) {
+        setError(
+          result?.error ||
+            'Request timed out or server returned an unexpected response. Please try again.',
+        );
         return;
       }
 

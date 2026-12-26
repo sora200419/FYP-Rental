@@ -5,46 +5,73 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { EmptyState, PageHeader, StatCard } from '@/components/ui/RedesignPrimitives';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { getPropertyCover } from '@/lib/uiRedesign';
 
-export default async function PropertiesPage() {
+export default async function PropertiesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
 
-  const [properties, landlord] = await Promise.all([
-    prisma.property.findMany({
-      where: { landlordId: session.user.id },
-      include: {
-        photos: {
-          select: { imageUrl: true, caption: true, order: true, createdAt: true },
-          orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
-          take: 1,
+  const params = await searchParams;
+  const requestedPage = parsePageParam(params.page);
+  const pageSize = 12;
+
+  const [totalProperties, pendingVerification, totalRooms, occupiedRooms, landlord] =
+    await Promise.all([
+      prisma.property.count({ where: { landlordId: session.user.id } }),
+      prisma.property.count({
+        where: { landlordId: session.user.id, isVerified: false },
+      }),
+      prisma.room.count({
+        where: { property: { landlordId: session.user.id } },
+      }),
+      prisma.room.count({
+        where: {
+          property: { landlordId: session.user.id },
+          tenancies: { some: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } } },
         },
-        rooms: {
-          include: {
-            tenancies: {
-              where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } },
-              select: { id: true },
-            },
+      }),
+      prisma.user.findUnique({
+        where: { id: session.user.id },
+        select: { isVerified: true, icNumber: true },
+      }),
+    ]);
+
+  const pagination = buildPaginationMeta({
+    total: totalProperties,
+    page: requestedPage,
+    pageSize,
+  });
+
+  const properties = await prisma.property.findMany({
+    where: { landlordId: session.user.id },
+    include: {
+      photos: {
+        select: { imageUrl: true, caption: true, order: true, createdAt: true },
+        orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
+        take: 1,
+      },
+      rooms: {
+        include: {
+          tenancies: {
+            where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } },
+            select: { id: true },
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: { isVerified: true, icNumber: true },
-    }),
-  ]);
+    },
+    orderBy: { createdAt: 'desc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
 
   const isVerified = landlord?.isVerified ?? false;
   const hasIc = !!landlord?.icNumber;
-  const totalRooms = properties.reduce((sum, property) => sum + property.rooms.length, 0);
-  const occupiedRooms = properties.reduce(
-    (sum, property) => sum + property.rooms.filter((room) => room.tenancies.length > 0).length,
-    0,
-  );
-  const pendingVerification = properties.filter((property) => !property.isVerified).length;
 
   return (
     <div>
@@ -69,12 +96,12 @@ export default async function PropertiesPage() {
       <PageHeader
         eyebrow="Property portfolio"
         title="Properties"
-        description={`${properties.length} ${properties.length === 1 ? 'property' : 'properties'} in your portfolio`}
+        description={`${totalProperties} ${totalProperties === 1 ? 'property' : 'properties'} in your portfolio`}
         action={
           isVerified && (
             <Link
               href="/dashboard/landlord/properties/new"
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+              className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] transition-opacity hover:opacity-90"
             >
               Add Property
             </Link>
@@ -83,7 +110,7 @@ export default async function PropertiesPage() {
       />
 
       <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Properties" value={properties.length} tone="blue" />
+        <StatCard label="Properties" value={totalProperties} tone="blue" />
         <StatCard label="Rooms" value={totalRooms} />
         <StatCard label="Occupied" value={occupiedRooms} detail={`${totalRooms - occupiedRooms} available`} tone="green" />
         <StatCard
@@ -105,7 +132,7 @@ export default async function PropertiesPage() {
             isVerified && (
               <Link
                 href="/dashboard/landlord/properties/new"
-                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-white transition-colors"
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] transition-opacity hover:opacity-90"
               >
                 Add Property
               </Link>
@@ -202,6 +229,14 @@ export default async function PropertiesPage() {
           })}
         </div>
       )}
+
+      <PaginationNav
+        basePath="/dashboard/landlord/properties"
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="properties"
+      />
     </div>
   );
 }

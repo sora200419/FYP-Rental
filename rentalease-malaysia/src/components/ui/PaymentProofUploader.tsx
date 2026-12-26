@@ -1,8 +1,15 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { safeParseJson } from '@/lib/safeJson';
+import { useToast } from './ToastProvider';
+
+interface ExistingProof {
+  id: string;
+  imageUrl: string;
+  isPdf?: boolean;
+}
 
 interface Props {
   paymentId: string;
@@ -11,7 +18,7 @@ interface Props {
   // that nothing is owed
   currentStatus: string;
   rejectionReason?: string | null;
-  existingProofs: { id: string; imageUrl: string }[];
+  existingProofs: ExistingProof[];
 }
 
 export default function PaymentProofUploader({
@@ -21,10 +28,21 @@ export default function PaymentProofUploader({
   existingProofs,
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previews, setPreviews] = useState<string[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -32,9 +50,15 @@ export default function PaymentProofUploader({
 
     setError(null);
 
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+
     // The server keeps exactly one proof per payment, so a new upload replaces
     // the previous one. Show a local preview while it uploads (images only).
     const localPreview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    previewUrlRef.current = localPreview;
     setPreviews(localPreview ? [localPreview] : []);
     setIsUploading(true);
 
@@ -49,17 +73,23 @@ export default function PaymentProofUploader({
       });
 
       if (!response.ok) {
-        const result = await response.json().catch(() => null);
+        const result = await safeParseJson<{ error?: string }>(response);
         throw new Error(result?.error ?? 'Upload failed');
       }
 
+      toast.success('Payment proof uploaded for landlord review.');
       router.refresh();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Upload failed. Please try again.',
-      );
+      const msg = err instanceof Error ? err.message : 'Upload failed. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
-      if (localPreview) URL.revokeObjectURL(localPreview);
+      if (localPreview) {
+        URL.revokeObjectURL(localPreview);
+        if (previewUrlRef.current === localPreview) {
+          previewUrlRef.current = null;
+        }
+      }
       setPreviews([]);
       setIsUploading(false);
       // Reset the file input so the same file can be selected again if needed
@@ -96,7 +126,7 @@ export default function PaymentProofUploader({
                 rel="noopener noreferrer"
                 className="relative block w-16 h-16 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-80 transition-opacity"
               >
-                <ProofThumbnail url={proof.imageUrl} />
+                <ProofThumbnail url={proof.imageUrl} isPdf={proof.isPdf} />
               </a>
             ))}
           </div>
@@ -135,7 +165,7 @@ export default function PaymentProofUploader({
               rel="noopener noreferrer"
               className="relative block w-16 h-16 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-80 transition-opacity"
             >
-              <ProofThumbnail url={proof.imageUrl} />
+              <ProofThumbnail url={proof.imageUrl} isPdf={proof.isPdf} />
             </a>
           ))}
         </div>
@@ -169,7 +199,7 @@ export default function PaymentProofUploader({
           ref={fileInputRef}
           type="file"
           accept="image/jpeg,image/png,image/webp,application/pdf"
-          onChange={handleFileChange}
+          onChange={(e) => void handleFileChange(e)}
           className="hidden"
           id={`proof-upload-${paymentId}`}
         />
@@ -201,15 +231,18 @@ export default function PaymentProofUploader({
   );
 }
 
-// Proofs may be images or PDFs (bank statements). next/image cannot render a
-// PDF, so show a labelled tile for those instead of a broken image.
-function ProofThumbnail({ url }: { url: string }) {
-  if (/\.pdf($|\?)/i.test(url)) {
+// Proofs may be images or PDFs (bank statements) streamed via /api/files/*.
+// Use plain <img> so browser session cookies are included with the request.
+function ProofThumbnail({ url, isPdf }: { url: string; isPdf?: boolean }) {
+  if (isPdf) {
     return (
       <span className="flex h-full w-full items-center justify-center bg-white/[0.04] text-[10px] font-semibold text-[#C49A3C]">
         PDF
       </span>
     );
   }
-  return <Image src={url} alt="Payment proof" fill className="object-cover" sizes="64px" />;
+  return (
+    /* eslint-disable-next-line @next/next/no-img-element */
+    <img src={url} alt="Payment proof" className="h-full w-full object-cover" />
+  );
 }

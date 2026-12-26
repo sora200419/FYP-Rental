@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 type Occupant = {
@@ -41,15 +41,24 @@ export default function CorporateOccupantRosterManager({
   const [showAddForm, setShowAddForm] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState<'EDIT' | 'REPLACE'>('EDIT');
   const [editingDraft, setEditingDraft] = useState<Draft>(EMPTY_DRAFT);
   const [linkingId, setLinkingId] = useState<string | null>(null);
-  const [linkEmail, setLinkEmail] = useState('');
+  const [linkEmails, setLinkEmails] = useState<Record<string, string>>({});
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setOccupants(initialOccupants);
+  }, [initialOccupants]);
+
   const visibleOccupants = useMemo(
-    () => occupants.filter((occupant) => occupant.status !== 'REMOVED'),
+    () =>
+      occupants.filter(
+        (occupant) => occupant.status !== 'REMOVED' && occupant.status !== 'REPLACED',
+      ),
     [occupants],
   );
 
@@ -69,10 +78,12 @@ export default function CorporateOccupantRosterManager({
           body: JSON.stringify(draft),
         },
       );
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as
+        | (Occupant & { error?: string })
+        | null;
 
-      if (!response.ok) {
-        setError(result.error || 'Failed to add occupant.');
+      if (!response.ok || !result) {
+        setError(result?.error || 'Failed to add occupant.');
         return;
       }
 
@@ -87,18 +98,25 @@ export default function CorporateOccupantRosterManager({
     }
   };
 
-  const startEditing = (occupant: Occupant) => {
+  const startEditing = (occupant: Occupant, mode: 'EDIT' | 'REPLACE') => {
     setEditingId(occupant.id);
-    setEditingDraft({
-      name: occupant.name,
-      icNumber: occupant.icNumber ?? '',
-      phone: occupant.phone ?? '',
-      roleLabel: occupant.roleLabel ?? '',
-    });
+    setEditMode(mode);
+    setConfirmRemoveId(null);
+    setLinkingId(null);
+    setEditingDraft(
+      mode === 'EDIT'
+        ? {
+            name: occupant.name,
+            icNumber: occupant.icNumber ?? '',
+            phone: occupant.phone ?? '',
+            roleLabel: occupant.roleLabel ?? '',
+          }
+        : EMPTY_DRAFT,
+    );
     setError(null);
   };
 
-  const handleReplace = async (occupantId: string) => {
+  const handleSave = async (occupantId: string) => {
     if (!editingDraft.name.trim()) return;
     setBusyId(occupantId);
     setError(null);
@@ -109,21 +127,36 @@ export default function CorporateOccupantRosterManager({
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(editingDraft),
+          body: JSON.stringify({ mode: editMode, ...editingDraft }),
         },
       );
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as
+        | (Occupant & { error?: string })
+        | { occupant: Occupant; replacedOccupantId: string; error?: string }
+        | null;
 
-      if (!response.ok) {
-        setError(result.error || 'Failed to replace occupant.');
+      if (!response.ok || !result) {
+        setError(result?.error || `Failed to ${editMode === 'REPLACE' ? 'replace' : 'update'} occupant.`);
         return;
       }
 
-      setOccupants((current) =>
-        current.map((occupant) =>
-          occupant.id === occupantId ? result : occupant,
-        ),
-      );
+      if (editMode === 'REPLACE' && 'replacedOccupantId' in result) {
+        setOccupants((current) => [
+          ...current.map((occupant) =>
+            occupant.id === result.replacedOccupantId
+              ? { ...occupant, status: 'REPLACED' as const, linkedUser: null }
+              : occupant,
+          ),
+          result.occupant,
+        ]);
+      } else if (!('replacedOccupantId' in result)) {
+        setOccupants((current) =>
+          current.map((occupant) =>
+            occupant.id === occupantId ? result : occupant,
+          ),
+        );
+      }
+
       setEditingId(null);
       router.refresh();
     } catch {
@@ -144,10 +177,12 @@ export default function CorporateOccupantRosterManager({
           method: 'DELETE',
         },
       );
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as
+        | (Occupant & { error?: string })
+        | null;
 
-      if (!response.ok) {
-        setError(result.error || 'Failed to remove occupant.');
+      if (!response.ok || !result) {
+        setError(result?.error || 'Failed to remove occupant.');
         return;
       }
 
@@ -156,6 +191,7 @@ export default function CorporateOccupantRosterManager({
           occupant.id === occupantId ? result : occupant,
         ),
       );
+      setConfirmRemoveId(null);
       router.refresh();
     } catch {
       setError('Network error. Please try again.');
@@ -165,7 +201,8 @@ export default function CorporateOccupantRosterManager({
   };
 
   const handleLink = async (occupantId: string) => {
-    if (!linkEmail.trim()) return;
+    const email = (linkEmails[occupantId] ?? '').trim();
+    if (!email) return;
     setBusyId(occupantId);
     setError(null);
 
@@ -175,13 +212,15 @@ export default function CorporateOccupantRosterManager({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: linkEmail }),
+          body: JSON.stringify({ email }),
         },
       );
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as
+        | (Occupant & { error?: string })
+        | null;
 
-      if (!response.ok) {
-        setError(result.error || 'Failed to link occupant.');
+      if (!response.ok || !result) {
+        setError(result?.error || 'Failed to link occupant.');
         return;
       }
 
@@ -191,7 +230,7 @@ export default function CorporateOccupantRosterManager({
         ),
       );
       setLinkingId(null);
-      setLinkEmail('');
+      setLinkEmails((current) => ({ ...current, [occupantId]: '' }));
       router.refresh();
     } catch {
       setError('Network error. Please try again.');
@@ -200,7 +239,6 @@ export default function CorporateOccupantRosterManager({
     }
   };
 
-  // Shared input class for roster form fields
   const inputCls = 'w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors';
 
   return (
@@ -212,7 +250,7 @@ export default function CorporateOccupantRosterManager({
           </h2>
           <p className="text-xs text-white/40 mt-0.5">
             Staff occupants can be listed first and linked to tenant accounts
-            later. Only the landlord and authorized signatory should manage this
+            later. Only the landlord and authorized signatory can manage this
             roster.
           </p>
         </div>
@@ -237,7 +275,9 @@ export default function CorporateOccupantRosterManager({
         {visibleOccupants.map((occupant) => {
           const isEditing = editingId === occupant.id;
           const isLinking = linkingId === occupant.id;
+          const isConfirmingRemove = confirmRemoveId === occupant.id;
           const isBusy = busyId === occupant.id;
+          const linkEmail = linkEmails[occupant.id] ?? '';
 
           return (
             <div
@@ -246,6 +286,11 @@ export default function CorporateOccupantRosterManager({
             >
               {isEditing ? (
                 <div className="space-y-3">
+                  <p className="text-xs font-semibold text-[#C49A3C]">
+                    {editMode === 'REPLACE'
+                      ? `Replace ${occupant.name} with a new occupant`
+                      : `Edit details for ${occupant.name}`}
+                  </p>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <input
                       type="text"
@@ -311,11 +356,15 @@ export default function CorporateOccupantRosterManager({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleReplace(occupant.id)}
+                      onClick={() => { void handleSave(occupant.id); }}
                       disabled={isBusy || !editingDraft.name.trim()}
                       className="flex-1 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] text-sm font-semibold py-2 rounded-lg transition-colors"
                     >
-                      {isBusy ? 'Saving...' : 'Save Replacement'}
+                      {isBusy
+                        ? 'Saving...'
+                        : editMode === 'REPLACE'
+                          ? 'Save Replacement'
+                          : 'Save Changes'}
                     </button>
                   </div>
                 </div>
@@ -357,33 +406,66 @@ export default function CorporateOccupantRosterManager({
                   )}
 
                   {canManage && (
-                    <div className="flex flex-wrap gap-2 mt-4">
+                    <div className="flex flex-wrap items-center gap-3 mt-4">
                       <button
                         type="button"
-                        onClick={() => startEditing(occupant)}
+                        onClick={() => startEditing(occupant, 'EDIT')}
                         className="text-xs font-medium text-[#C49A3C] hover:opacity-80"
                       >
-                        Replace / Edit
+                        Edit
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => startEditing(occupant, 'REPLACE')}
+                        className="text-xs font-medium text-[#C49A3C] hover:opacity-80"
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRemoveId(null);
                           setLinkingId((current) =>
                             current === occupant.id ? null : occupant.id,
-                          )
-                        }
+                          );
+                        }}
                         className="text-xs font-medium text-[#C49A3C] hover:opacity-80"
                       >
                         {occupant.linkedUser ? 'Relink Account' : 'Link Account'}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(occupant.id)}
-                        disabled={isBusy}
-                        className="text-xs font-medium text-[#f87171] hover:opacity-80 disabled:opacity-50"
-                      >
-                        {isBusy ? 'Removing...' : 'Remove'}
-                      </button>
+                      {isConfirmingRemove ? (
+                        <span className="inline-flex items-center gap-2">
+                          <span className="text-xs text-[#f87171]">Remove?</span>
+                          <button
+                            type="button"
+                            onClick={() => { void handleRemove(occupant.id); }}
+                            disabled={isBusy}
+                            className="text-xs font-semibold text-[#f87171] hover:underline disabled:opacity-50"
+                          >
+                            {isBusy ? 'Removing...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveId(null)}
+                            disabled={isBusy}
+                            className="text-xs text-white/50 hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkingId(null);
+                            setConfirmRemoveId(occupant.id);
+                          }}
+                          disabled={isBusy}
+                          className="text-xs font-medium text-[#f87171] hover:opacity-80 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -396,13 +478,18 @@ export default function CorporateOccupantRosterManager({
                         <input
                           type="email"
                           value={linkEmail}
-                          onChange={(event) => setLinkEmail(event.target.value)}
+                          onChange={(event) =>
+                            setLinkEmails((current) => ({
+                              ...current,
+                              [occupant.id]: event.target.value,
+                            }))
+                          }
                           placeholder="tenant@example.com"
                           className="flex-1 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors"
                         />
                         <button
                           type="button"
-                          onClick={() => handleLink(occupant.id)}
+                          onClick={() => { void handleLink(occupant.id); }}
                           disabled={isBusy || !linkEmail.trim()}
                           className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2 text-sm font-semibold text-[#1C2740] hover:opacity-90 disabled:opacity-50"
                         >
@@ -480,7 +567,7 @@ export default function CorporateOccupantRosterManager({
             </button>
             <button
               type="button"
-              onClick={handleCreate}
+              onClick={() => { void handleCreate(); }}
               disabled={isAdding || !draft.name.trim()}
               className="flex-1 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] text-sm font-semibold py-2 rounded-lg transition-colors"
             >

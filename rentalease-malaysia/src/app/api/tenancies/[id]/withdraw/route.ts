@@ -10,10 +10,13 @@
 //   - Recomputes room availability
 //   - Notifies the landlord
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { deleteUnstartedTenancy } from '@/lib/tenancyCancellation';
+import { requireActiveSession } from '@/lib/authz';
+import {
+  deleteUnstartedTenancy,
+  TenancyCancellationBlockedError,
+  TenancyNotFoundError,
+} from '@/lib/tenancyCancellation';
 import { getUnstartedTenancyCancellationBlocker } from '@/lib/tenancyLifecycle';
 import { createNotification } from '@/lib/notifications';
 import { getIp } from '@/lib/audit';
@@ -22,19 +25,28 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'TENANT')
-    return NextResponse.json({ error: 'Only tenants can withdraw from a tenancy' }, { status: 403 });
+  const auth = await requireActiveSession(['TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
   const tenancy = await prisma.tenancy.findFirst({
-    where: { id, tenantId: session.user.id, status: 'PENDING' },
+    where: {
+      id,
+      status: 'PENDING',
+      OR: [
+        { tenantId: session.user.id },
+        { authorizedSignatoryUserId: session.user.id },
+      ],
+    },
     select: {
       id: true,
       roomId: true,
       status: true,
+      leasePartyType: true,
+      authorizedSignatoryUserId: true,
+      depositAmount: true,
       depositStatus: true,
       agreement: { select: { status: true } },
       room: {
@@ -53,25 +65,45 @@ export async function DELETE(
       { status: 404 },
     );
 
+  if (
+    tenancy.leasePartyType === 'CORPORATE' &&
+    tenancy.authorizedSignatoryUserId !== session.user.id
+  ) {
+    return NextResponse.json(
+      { error: 'Only the authorized signatory can withdraw a corporate tenancy.' },
+      { status: 403 },
+    );
+  }
+
   const landlordId = tenancy.room.property.landlordId;
   const propertyAddress = `${tenancy.room.property.address}, ${tenancy.room.property.city}`;
 
   const blocker = getUnstartedTenancyCancellationBlocker({
     tenancyStatus: tenancy.status,
     depositStatus: tenancy.depositStatus,
+    depositAmount: tenancy.depositAmount,
     agreementStatus: tenancy.agreement?.status,
   });
   if (blocker) return NextResponse.json({ error: blocker }, { status: 409 });
 
-  await deleteUnstartedTenancy({
-    tenancyId: id,
-    actorId: session.user.id,
-    action: 'TENANCY_WITHDRAWN',
-    reason: 'WITHDRAWN',
-    ipAddress: getIp(request),
-  });
+  try {
+    await deleteUnstartedTenancy({
+      tenancyId: id,
+      actorId: session.user.id,
+      action: 'TENANCY_WITHDRAWN',
+      reason: 'WITHDRAWN',
+      ipAddress: getIp(request),
+    });
+  } catch (err) {
+    if (err instanceof TenancyNotFoundError) {
+      return NextResponse.json({ error: err.message }, { status: 404 });
+    }
+    if (err instanceof TenancyCancellationBlockedError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
 
-  // Notify landlord
   await createNotification(
     landlordId,
     'INVITATION_RESPONDED',

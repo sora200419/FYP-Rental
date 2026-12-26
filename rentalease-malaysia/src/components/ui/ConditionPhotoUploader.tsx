@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 // Common room labels for Malaysian residential properties.
@@ -27,6 +27,7 @@ interface Props {
 export default function ConditionPhotoUploader({ reportId }: Props) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
 
   const [selectedRoom, setSelectedRoom] = useState(ROOM_OPTIONS[0]);
   const [customRoom, setCustomRoom] = useState('');
@@ -38,20 +39,40 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
 
   const effectiveRoom = useCustomRoom ? customRoom.trim() : selectedRoom;
 
+  const clearPreview = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    setPreview(URL.createObjectURL(file));
-    handleUpload(file);
-  };
-
-  const handleUpload = async (file: File) => {
     if (!effectiveRoom) {
       setError('Please select or enter a room/area label.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
+    clearPreview();
+    const objectUrl = URL.createObjectURL(file);
+    previewUrlRef.current = objectUrl;
+    setPreview(objectUrl);
+    void handleUpload(file);
+  };
+
+  const handleUpload = async (file: File) => {
     setIsUploading(true);
     setError(null);
 
@@ -67,19 +88,18 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
       );
 
       if (!response.ok) {
-        const result = await response.json();
-        throw new Error(result.error ?? 'Upload failed');
+        const result = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(result?.error ?? 'Upload failed');
       }
 
       setCaption('');
-      setPreview(null);
       router.refresh();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Upload failed. Please try again.',
       );
-      setPreview(null);
     } finally {
+      clearPreview();
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }

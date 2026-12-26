@@ -7,7 +7,6 @@ import Link from 'next/link';
 import { DashboardBanners } from '@/components/ui/DashboardBanners';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { AttentionHero, PageHeader, SectionCard, StatCard } from '@/components/ui/RedesignPrimitives';
-import { triggerEndingSoonNotifications } from '@/lib/endingSoonNotifications';
 import { getDashboardAttention, getPropertyCover } from '@/lib/uiRedesign';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { localeFor, statusLabel, t, toLanguage, type Language } from '@/lib/i18n';
@@ -22,12 +21,11 @@ export default async function TenantDashboard() {
 
   const tenantId = session.user.id;
 
-  void triggerEndingSoonNotifications(tenantId, 'TENANT');
-
   const [
     tenancies,
     pendingAgreementReviews,
-    rejectedPayments,
+    rejectedRentPayments,
+    rejectedDeposits,
     unacknowledgedConditionReports,
   ] = await Promise.all([
     prisma.tenancy.findMany({
@@ -58,7 +56,6 @@ export default async function TenantDashboard() {
             amount: true,
             status: true,
             rejectionReason: true,
-            proofs: { select: { id: true, imageUrl: true, createdAt: true } },
           },
         },
         conditionReports: {
@@ -74,10 +71,30 @@ export default async function TenantDashboard() {
     prisma.rentPayment.count({
       where: { status: 'PENDING', rejectionReason: { not: null }, tenancy: { tenantId } },
     }),
+    prisma.tenancy.count({
+      where: { tenantId, depositStatus: 'REJECTED', status: { in: ['PENDING', 'ACTIVE'] } },
+    }),
     prisma.conditionReport.count({
-      where: { acknowledgedAt: null, tenancy: { tenantId }, createdBy: { role: 'LANDLORD' } },
+      where: {
+        tenancy: { tenantId },
+        OR: [
+          {
+            status: { in: ['SUBMITTED', 'PENDING_REVIEW'] },
+            createdBy: { role: 'LANDLORD' },
+          },
+          {
+            status: 'COUNTER_EVIDENCE_ADDED',
+            AND: [
+              { reviewedById: { not: null } },
+              { reviewedById: { not: tenantId } },
+            ],
+          },
+        ],
+      },
     }),
   ]);
+
+  const rejectedPayments = rejectedRentPayments + rejectedDeposits;
 
   const activeTenancies = tenancies.filter((t) => t.status === 'ACTIVE');
   const pendingTenancies = tenancies.filter((t) => ['INVITED', 'PENDING'].includes(t.status));
@@ -128,10 +145,10 @@ export default async function TenantDashboard() {
         secondary={
           <div className="space-y-2 text-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#C49A3C]">{t('queue_current', lang)}</p>
-            <QueueMetric label={t('queue_pending_invitations', lang)} value={pendingTenancies.length} />
-            <QueueMetric label={t('queue_agreement_reviews', lang)} value={pendingAgreementReviews} />
-            <QueueMetric label={t('queue_payment_followups', lang)} value={rejectedPayments} />
-            <QueueMetric label={t('queue_condition_reports', lang)} value={unacknowledgedConditionReports} />
+            <QueueMetric href="/dashboard/tenant/tenancy" label={t('queue_pending_invitations', lang)} value={pendingTenancies.length} />
+            <QueueMetric href="/dashboard/tenant/tenancy" label={t('queue_agreement_reviews', lang)} value={pendingAgreementReviews} />
+            <QueueMetric href="/dashboard/tenant/payments" label={t('queue_payment_followups', lang)} value={rejectedPayments} />
+            <QueueMetric href="/dashboard/tenant/conditions" label={t('queue_condition_reports', lang)} value={unacknowledgedConditionReports} />
           </div>
         }
       />
@@ -216,9 +233,12 @@ const AGREEMENT_PILL: Record<string, string> = {
   SIGNED: `${PILL_BASE} bg-[rgba(74,222,128,0.12)] text-[#4ade80] border border-[rgba(74,222,128,0.3)]`,
 };
 
-function QueueMetric({ label, value }: { label: string; value: number }) {
+function QueueMetric({ href, label, value }: { href: string; label: string; value: number }) {
   return (
-    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2">
+    <Link
+      href={href}
+      className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 transition-colors hover:bg-white/8"
+    >
       <span className="font-medium text-white/70">{label}</span>
       <span
         className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
@@ -227,7 +247,7 @@ function QueueMetric({ label, value }: { label: string; value: number }) {
       >
         {value}
       </span>
-    </div>
+    </Link>
   );
 }
 
@@ -327,7 +347,6 @@ type ActiveTenancyType = {
     amount: unknown;
     status: string;
     rejectionReason: string | null;
-    proofs: { id: string; imageUrl: string; createdAt: Date }[];
   }[];
   conditionReports: { id: string; type: string; acknowledgedAt: Date | null; createdAt: Date }[];
 };

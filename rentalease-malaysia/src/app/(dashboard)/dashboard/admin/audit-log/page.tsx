@@ -4,6 +4,8 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import { AdminNav } from '@/components/ui/AdminTabBar';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 
 // Every action written via logAudit() in src/app/api. Unknown values fall
 // back to the raw action string.
@@ -22,6 +24,8 @@ const ACTION_LABELS: Record<string, string> = {
   ROOM_DELETED: 'Room Deleted',
   TENANCY_DECLINED: 'Invitation Declined',
   TENANCY_WITHDRAWN: 'Tenancy Withdrawn',
+  TENANCY_CANCELLED: 'Tenancy Cancelled',
+  TENANCY_INVITATION_EXPIRED: 'Invitation Expired',
   AGREEMENT_DELETED: 'Agreement Deleted',
   CONDITION_REPORT_DELETED: 'Condition Report Deleted',
   CONDITION_PHOTO_DELETED: 'Condition Photo Deleted',
@@ -53,25 +57,25 @@ export default async function AuditLogPage({
   const params = await searchParams;
   const entityFilter =
     params.entity && ENTITIES.includes(params.entity) ? params.entity : 'all';
-  // parseInt of a non-numeric value is NaN, which Prisma rejects as `skip`.
-  const parsedPage = parseInt(params.page ?? '1', 10);
-  const page = Number.isFinite(parsedPage) ? Math.max(1, parsedPage) : 1;
+  const requestedPage = parsePageParam(params.page);
   const pageSize = 20;
 
   const where = entityFilter !== 'all' ? { entityName: entityFilter } : {};
 
-  const [logs, total] = await Promise.all([
-    prisma.auditLog.findMany({
-      where,
-      include: { actor: { select: { name: true, email: true } } },
-      orderBy: { createdAt: 'desc' },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-    }),
-    prisma.auditLog.count({ where }),
-  ]);
+  const total = await prisma.auditLog.count({ where });
+  const pagination = buildPaginationMeta({
+    total,
+    page: requestedPage,
+    pageSize,
+  });
 
-  const totalPages = Math.ceil(total / pageSize);
+  const logs = await prisma.auditLog.findMany({
+    where,
+    include: { actor: { select: { name: true, email: true } } },
+    orderBy: { createdAt: 'desc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
 
   return (
     <div className="max-w-5xl">
@@ -95,7 +99,7 @@ export default async function AuditLogPage({
         </select>
         <button
           type="submit"
-          className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+          className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] hover:opacity-90"
         >
           Filter
         </button>
@@ -132,29 +136,14 @@ export default async function AuditLogPage({
         </div>
       )}
 
-      {totalPages > 1 && (
-        <div className="mt-6 flex justify-center gap-2">
-          {page > 1 && (
-            <a
-              href={`?entity=${entityFilter}&page=${page - 1}`}
-              className="rounded-lg border border-[rgba(196,154,60,0.2)] px-3 py-1.5 text-sm text-white/70 hover:bg-white/5"
-            >
-              Previous
-            </a>
-          )}
-          <span className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-3 py-1.5 text-sm text-white">
-            {page} / {totalPages}
-          </span>
-          {page < totalPages && (
-            <a
-              href={`?entity=${entityFilter}&page=${page + 1}`}
-              className="rounded-lg border border-[rgba(196,154,60,0.2)] px-3 py-1.5 text-sm text-white/70 hover:bg-white/5"
-            >
-              Next
-            </a>
-          )}
-        </div>
-      )}
+      <PaginationNav
+        basePath="/dashboard/admin/audit-log"
+        params={{ entity: entityFilter }}
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="records"
+      />
     </div>
   );
 }

@@ -1,8 +1,6 @@
 // src/app/api/agreements/[id]/respond/route.ts
 import crypto from 'crypto';
-import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import {
   buildAgreementEvent,
@@ -13,15 +11,18 @@ import { createNotification } from '@/lib/notifications';
 import { sendSystemMessage } from '@/lib/messages';
 import { anchorHashToBlockchain } from '@/lib/blockchain';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { requireActiveSession } from '@/lib/authz';
+import { extractClientIp } from '@/lib/requestIp';
+
+const MAX_CHANGE_REQUESTS = 20;
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'TENANT') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,22 +48,23 @@ export async function PATCH(
   const normalizedRequests =
     action === 'REQUEST_CHANGES' && Array.isArray(changeRequests)
       ? changeRequests
-          .map((request) =>
+          .slice(0, MAX_CHANGE_REQUESTS)
+          .map((reqItem) =>
             normalizeChangeRequest({
-              category: String(request?.category ?? ''),
-              requestedChange: String(request?.requestedChange ?? ''),
-              reason: String(request?.reason ?? ''),
+              category: String(reqItem?.category ?? '').slice(0, 100),
+              requestedChange: String(reqItem?.requestedChange ?? '').slice(0, 2000),
+              reason: String(reqItem?.reason ?? '').slice(0, 2000),
               note:
-                request?.note === undefined || request?.note === null
+                reqItem?.note === undefined || reqItem?.note === null
                   ? null
-                  : String(request.note),
+                  : String(reqItem.note).slice(0, 2000),
             }),
           )
           .filter(
-            (request) =>
-              request.category &&
-              request.requestedChange &&
-              request.reason,
+            (reqItem) =>
+              reqItem.category &&
+              reqItem.requestedChange &&
+              reqItem.reason,
           )
       : [];
 
@@ -130,16 +132,24 @@ export async function PATCH(
       : tenantName;
 
   if (action === 'SIGN') {
-    const forwarded = request.headers.get('x-forwarded-for');
-    const signedByIp = forwarded ? forwarded.split(',')[0].trim() : 'unknown';
+    const signedByIp = extractClientIp(request.headers);
 
-    const contentHash = crypto
-      .createHash('sha256')
-      .update(agreement.rawContent)
-      .digest('hex');
+    const signResult = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${id} FOR UPDATE`;
+      const fresh = await tx.agreement.findUnique({
+        where: { id },
+        select: { status: true, rawContent: true },
+      });
+      if (!fresh || fresh.status !== 'FINALIZED') {
+        return { conflict: true as const, contentHash: null };
+      }
 
-    await prisma.$transaction([
-      prisma.agreement.update({
+      const contentHash = crypto
+        .createHash('sha256')
+        .update(fresh.rawContent)
+        .digest('hex');
+
+      await tx.agreement.update({
         where: { id },
         data: {
           status: 'PENDING_SIGNATURE_PROOF',
@@ -148,8 +158,9 @@ export async function PATCH(
           signedByIp,
           signedAcknowledged,
         },
-      }),
-      prisma.agreementEvent.create({
+      });
+
+      await tx.agreementEvent.create({
         data: buildAgreementEvent({
           agreementId: id,
           type: 'DIGITAL_SIGNED',
@@ -160,8 +171,19 @@ export async function PATCH(
               ? 'Authorized signatory completed the digital signature. Signed hard-copy proof is still pending landlord review.'
               : 'Tenant completed the digital signature. Signed hard-copy proof is still pending landlord review.',
         }),
-      }),
-    ]);
+      });
+
+      return { conflict: false as const, contentHash };
+    });
+
+    if (signResult.conflict || !signResult.contentHash) {
+      return NextResponse.json(
+        { error: 'This agreement is not in a state that can be responded to' },
+        { status: 409 },
+      );
+    }
+
+    const contentHash = signResult.contentHash;
 
     await createNotification(
       landlordId,
@@ -181,30 +203,46 @@ export async function PATCH(
       tenantTenancyHref(agreement.tenancyId),
     );
 
-    anchorHashToBlockchain(contentHash)
-      .then((txHash) =>
-        prisma.agreement.update({ where: { id }, data: { txHash } }),
-      )
-      .catch((err) => console.error('[Blockchain] Anchor failed:', err));
+    after(async () => {
+      try {
+        const txHash = await anchorHashToBlockchain(contentHash);
+        await prisma.agreement.update({ where: { id }, data: { txHash } });
+      } catch (err) {
+        console.error('[Blockchain] Anchor failed:', err);
+      }
+    });
 
     return NextResponse.json({ ok: true, status: 'PENDING_SIGNATURE_PROOF' });
   }
 
+  const safeNegotiationNotes =
+    typeof negotiationNotes === 'string' ? negotiationNotes.slice(0, 4000) : null;
   const compiledNotes = formatChangeRequestSummary(
     normalizedRequests,
-    typeof negotiationNotes === 'string' ? negotiationNotes : null,
+    safeNegotiationNotes,
   );
 
-  await prisma.$transaction([
-    prisma.agreement.update({
+  const changeResult = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${id} FOR UPDATE`;
+    const fresh = await tx.agreement.findUnique({
+      where: { id },
+      select: { status: true, negotiationRound: true },
+    });
+    if (!fresh || fresh.status !== 'FINALIZED') {
+      return { conflict: true as const, round: 0 };
+    }
+
+    const updated = await tx.agreement.update({
       where: { id },
       data: {
         status: 'NEGOTIATING',
         negotiationNotes: compiledNotes,
         negotiationRound: { increment: 1 },
       },
-    }),
-    prisma.agreementChangeRequest.createMany({
+      select: { negotiationRound: true },
+    });
+
+    await tx.agreementChangeRequest.createMany({
       data: normalizedRequests.map((changeRequest) => ({
         agreementId: id,
         category: changeRequest.category,
@@ -213,8 +251,9 @@ export async function PATCH(
         note: changeRequest.note,
         createdByUserId: session.user.id,
       })),
-    }),
-    prisma.agreementEvent.create({
+    });
+
+    await tx.agreementEvent.create({
       data: buildAgreementEvent({
         agreementId: id,
         type: 'REQUESTED_CHANGES',
@@ -225,14 +264,23 @@ export async function PATCH(
             ? `Authorized signatory requested ${normalizedRequests.length} structured agreement change(s).`
             : `Tenant requested ${normalizedRequests.length} structured agreement change(s).`,
       }),
-    }),
-  ]);
+    });
+
+    return { conflict: false as const, round: updated.negotiationRound };
+  });
+
+  if (changeResult.conflict) {
+    return NextResponse.json(
+      { error: 'This agreement is not in a state that can be responded to' },
+      { status: 409 },
+    );
+  }
 
   await sendSystemMessage(
     agreement.tenancyId,
     session.user.id,
     landlordId,
-    `${agreement.tenancy.leasePartyType === 'CORPORATE' ? 'Authorized signatory' : 'Tenant'} requested agreement changes (Round ${agreement.negotiationRound + 1}):\n\n${compiledNotes}`,
+    `${agreement.tenancy.leasePartyType === 'CORPORATE' ? 'Authorized signatory' : 'Tenant'} requested agreement changes (Round ${changeResult.round}):\n\n${compiledNotes}`,
   );
 
   await createNotification(

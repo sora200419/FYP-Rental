@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { extractClientIp } from './requestIp';
 
 export async function logAudit({
   actorId,
@@ -31,9 +32,5 @@ export async function logAudit({
 }
 
 export function getIp(request: Request): string | null {
-  return (
-    (request.headers as Headers).get('x-forwarded-for')?.split(',')[0].trim() ??
-    (request.headers as Headers).get('x-real-ip') ??
-    null
-  );
+  return extractClientIp(request.headers);
 }

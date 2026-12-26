@@ -1,19 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
 import { validateUpload } from '@/lib/uploadValidation';
-import { uploadConditionPhoto } from '@/lib/cloudinary';
-import { isConditionReportLocked } from '@/lib/conditionReportWorkflow';
+import { deleteConditionPhoto, uploadConditionPhoto } from '@/lib/cloudinary';
+import { canUploadConditionPhoto } from '@/lib/conditionReportWorkflow';
+import {
+  extractPhotoExifFromBuffer,
+  extractPhotoExifFromCloudinaryMetadata,
+} from '@/lib/exif';
+
+const MAX_PHOTOS_PER_REPORT = 40;
+const MAX_ROOM_LENGTH = 80;
+const MAX_CAPTION_LENGTH = 500;
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: reportId } = await params;
 
@@ -27,19 +34,39 @@ export async function POST(
         ],
       },
     },
+    select: {
+      id: true,
+      status: true,
+      createdById: true,
+      _count: { select: { photos: true } },
+    },
   });
 
-  if (!report)
+  if (!report || (report.status === 'DRAFT' && report.createdById !== session.user.id))
     return NextResponse.json(
       { error: 'Report not found or access denied' },
       { status: 404 },
     );
 
-  if (isConditionReportLocked(report.status))
+  if (
+    !canUploadConditionPhoto({
+      status: report.status,
+      createdById: report.createdById,
+      currentUserId: session.user.id,
+    })
+  ) {
     return NextResponse.json(
-      { error: 'This report is locked. No further changes are allowed.' },
+      { error: 'You cannot upload photos to this report right now.' },
       { status: 409 },
     );
+  }
+
+  if (report._count.photos >= MAX_PHOTOS_PER_REPORT) {
+    return NextResponse.json(
+      { error: `Maximum of ${MAX_PHOTOS_PER_REPORT} photos per condition report.` },
+      { status: 422 },
+    );
+  }
 
   const rate = await enforceLimit(
     uploadRateLimit,
@@ -50,16 +77,43 @@ export async function POST(
     return NextResponse.json({ error: rate.message }, { status: 429 });
   }
 
+  let uploadedPublicId: string | null = null;
   try {
-    const formData = await request.formData();
-    const room = formData.get('room');
-    const caption = formData.get('caption');
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'Invalid form data.' }, { status: 400 });
+    }
 
-    if (typeof room !== 'string' || room.trim().length === 0)
+    const roomRaw = formData.get('room');
+    const captionRaw = formData.get('caption');
+
+    if (typeof roomRaw !== 'string' || roomRaw.trim().length === 0)
       return NextResponse.json(
         { error: 'Room/area label is required' },
         { status: 400 },
       );
+
+    const room = roomRaw.trim();
+    if (room.length > MAX_ROOM_LENGTH)
+      return NextResponse.json(
+        { error: `Room/area label must be at most ${MAX_ROOM_LENGTH} characters.` },
+        { status: 400 },
+      );
+
+    let caption: string | null = null;
+    if (captionRaw !== null && captionRaw !== '') {
+      if (typeof captionRaw !== 'string')
+        return NextResponse.json({ error: 'Caption must be text.' }, { status: 400 });
+      const trimmedCaption = captionRaw.trim();
+      if (trimmedCaption.length > MAX_CAPTION_LENGTH)
+        return NextResponse.json(
+          { error: `Caption must be at most ${MAX_CAPTION_LENGTH} characters.` },
+          { status: 400 },
+        );
+      caption = trimmedCaption.length > 0 ? trimmedCaption : null;
+    }
 
     const validation = await validateUpload(formData.get('file'), {
       allowed: ['jpeg', 'png', 'webp', 'heic'],
@@ -67,28 +121,98 @@ export async function POST(
     if (!validation.ok)
       return NextResponse.json({ error: validation.error }, { status: 400 });
 
-    const { url, publicId } = await uploadConditionPhoto(
+    const bufferExif = extractPhotoExifFromBuffer(validation.file.buffer);
+    const { url, publicId, imageMetadata } = await uploadConditionPhoto(
       validation.file.buffer,
       validation.file.mimeType,
     );
+    uploadedPublicId = publicId;
 
-    const photo = await prisma.conditionPhoto.create({
-      data: {
-        imageUrl: url,
-        publicId,
-        room: room.trim(),
-        caption: typeof caption === 'string' && caption.trim() ? caption.trim() : null,
-        reportId,
-        uploadedById: session.user.id,
-      },
-      select: { id: true, imageUrl: true, room: true, caption: true },
+    const cloudExif = extractPhotoExifFromCloudinaryMetadata(imageMetadata);
+    const capturedAt = bufferExif.capturedAt ?? cloudExif.capturedAt;
+    const cameraModel = bufferExif.cameraModel ?? cloudExif.cameraModel;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "ConditionReport" WHERE id = ${reportId} FOR UPDATE
+      `;
+      if (locked.length === 0) return { kind: 'not_found' as const };
+
+      const current = await tx.conditionReport.findUnique({
+        where: { id: reportId },
+        select: {
+          status: true,
+          createdById: true,
+          _count: { select: { photos: true } },
+        },
+      });
+      if (!current) return { kind: 'not_found' as const };
+
+      if (
+        !canUploadConditionPhoto({
+          status: current.status,
+          createdById: current.createdById,
+          currentUserId: session.user.id,
+        })
+      ) {
+        return { kind: 'forbidden_state' as const };
+      }
+
+      if (current._count.photos >= MAX_PHOTOS_PER_REPORT) {
+        return { kind: 'limit_reached' as const };
+      }
+
+      const photo = await tx.conditionPhoto.create({
+        data: {
+          imageUrl: url,
+          publicId,
+          room,
+          caption,
+          capturedAt,
+          cameraModel,
+          reportId,
+          uploadedById: session.user.id,
+        },
+        select: {
+          id: true,
+          imageUrl: true,
+          room: true,
+          caption: true,
+          capturedAt: true,
+          cameraModel: true,
+        },
+      });
+
+      return { kind: 'created' as const, photo };
     });
 
+    if (result.kind !== 'created') {
+      await deleteConditionPhoto(uploadedPublicId).catch(() => {});
+      uploadedPublicId = null;
+      if (result.kind === 'not_found') {
+        return NextResponse.json({ error: 'Report not found.' }, { status: 404 });
+      }
+      if (result.kind === 'limit_reached') {
+        return NextResponse.json(
+          { error: `Maximum of ${MAX_PHOTOS_PER_REPORT} photos per condition report.` },
+          { status: 422 },
+        );
+      }
+      return NextResponse.json(
+        { error: 'You cannot upload photos to this report right now.' },
+        { status: 409 },
+      );
+    }
+
+    uploadedPublicId = null;
     return NextResponse.json(
-      { message: 'Photo uploaded.', photo },
+      { message: 'Photo uploaded.', photo: result.photo },
       { status: 201 },
     );
   } catch (error) {
+    if (uploadedPublicId) {
+      await deleteConditionPhoto(uploadedPublicId).catch(() => {});
+    }
     console.error('Condition photo upload error:', error);
     return NextResponse.json(
       { error: 'Upload failed. Please try again.' },

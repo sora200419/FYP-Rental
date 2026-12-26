@@ -1,24 +1,23 @@
 // POST /api/deposit-refund/[id]/mark-paid
 // Landlord uploads proof of deposit refund payment. Marks refund as PAID.
-import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { after, NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { uploadRefundProof } from '@/lib/cloudinary';
+import { deletePaymentProof, uploadRefundProof } from '@/lib/cloudinary';
 import { validateUpload } from '@/lib/uploadValidation';
 import { createNotification } from '@/lib/notifications';
 import { sendDepositRefundPaidEmail } from '@/lib/email';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
-
+import { requireActiveSession } from '@/lib/authz';
+import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
+import { isPdfAssetUrl, refundProofFileHref } from '@/lib/privateFiles';
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
@@ -36,58 +35,107 @@ export async function POST(
     },
   });
 
-  if (!refund) return NextResponse.json({ error: 'Refund not found or not in AGREED status' }, { status: 404 });
-
-  let formData: FormData;
-  try { formData = await request.formData(); } catch { return NextResponse.json({ error: 'Invalid form data' }, { status: 400 }); }
-
-  const validation = await validateUpload(formData.get('file'), {
-    allowed: ['jpeg', 'png', 'webp', 'pdf'],
-  });
-  if (!validation.ok) return NextResponse.json({ error: validation.error }, { status: 400 });
-  const file = validation.file;
-
-  let url: string, publicId: string;
-  try {
-    ({ url, publicId } = await uploadRefundProof(file.buffer, file.mimeType));
-  } catch {
-    return NextResponse.json({ error: 'File upload failed. Please try again.' }, { status: 500 });
+  if (!refund) {
+    return NextResponse.json(
+      { error: 'Refund not found or not in AGREED status' },
+      { status: 404 },
+    );
   }
 
-  await prisma.depositRefund.update({
-    where: { id },
-    data: {
-      status: 'PAID',
-      paidProofUrl: url,
-      paidProofPublicId: publicId,
-      paidAt: new Date(),
-    },
-  });
+  const isZeroRefund = Math.round(Number(refund.refundAmount) * 100) <= 0;
+
+  let uploadedAsset: { url: string; publicId: string } | null = null;
+  if (!isZeroRefund) {
+    const rate = await enforceLimit(
+      uploadRateLimit,
+      session.user.id,
+      'Too many uploads. Please wait a while before uploading again.',
+    );
+    if (!rate.allowed) {
+      return NextResponse.json({ error: rate.message }, { status: 429 });
+    }
+
+    let formData: FormData;
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'Invalid form data' }, { status: 400 });
+    }
+
+    const validation = await validateUpload(formData.get('file'), {
+      allowed: ['jpeg', 'png', 'webp', 'pdf'],
+    });
+    if (!validation.ok) return NextResponse.json({ error: validation.error }, { status: 400 });
+    const file = validation.file;
+
+    try {
+      uploadedAsset = await uploadRefundProof(file.buffer, file.mimeType);
+    } catch {
+      return NextResponse.json({ error: 'File upload failed. Please try again.' }, { status: 500 });
+    }
+  }
+
+  let updatedCount = 0;
+  try {
+    const res = await prisma.depositRefund.updateMany({
+      where: { id, status: 'AGREED' },
+      data: {
+        status: 'PAID',
+        paidProofUrl: uploadedAsset?.url ?? null,
+        paidProofPublicId: uploadedAsset?.publicId ?? null,
+        paidAt: new Date(),
+      },
+    });
+    updatedCount = res.count;
+  } catch (err) {
+    if (uploadedAsset) {
+      await deletePaymentProof(uploadedAsset).catch(() => null);
+    }
+    throw err;
+  }
+
+  if (updatedCount === 0) {
+    if (uploadedAsset) {
+      await deletePaymentProof(uploadedAsset).catch(() => null);
+    }
+    return NextResponse.json(
+      { error: 'Refund is no longer in AGREED status.' },
+      { status: 409 },
+    );
+  }
 
   const amountStr = Number(refund.refundAmount).toFixed(2);
 
-  // Notify tenant that the deposit has been refunded (non-blocking)
-  createNotification(
+  await createNotification(
     refund.tenancy.tenantId,
     'DEPOSIT_REFUND_PAID',
-    'Deposit refund paid',
-    `Your landlord has transferred your deposit refund of RM ${amountStr}. Proof of payment has been uploaded.`,
+    isZeroRefund ? 'Deposit settlement completed' : 'Deposit refund paid',
+    isZeroRefund
+      ? 'Your landlord has finalized the deposit settlement with RM 0.00 remaining to refund.'
+      : `Your landlord has transferred your deposit refund of RM ${amountStr}. Proof of payment has been uploaded.`,
     tenantTenancyHref(refund.tenancyId),
   );
 
-  // Send email to tenant (non-blocking)
   const tenantUser = await prisma.user.findUnique({
     where: { id: refund.tenancy.tenantId },
     select: { email: true, name: true },
   });
   if (tenantUser) {
-    sendDepositRefundPaidEmail(
-      tenantUser.email,
-      tenantUser.name ?? 'Tenant',
-      amountStr,
-      refund.tenancyId,
-    ).catch(console.error);
+    after(async () => {
+      await sendDepositRefundPaidEmail(
+        tenantUser.email,
+        tenantUser.name ?? 'Tenant',
+        amountStr,
+        refund.tenancyId,
+      );
+    });
   }
 
-  return NextResponse.json({ message: 'Deposit refund marked as paid' });
+  return NextResponse.json({
+    message: isZeroRefund
+      ? 'Deposit settlement marked as complete'
+      : 'Deposit refund marked as paid',
+    paidProofUrl: uploadedAsset ? refundProofFileHref(id) : null,
+    paidProofIsPdf: isPdfAssetUrl(uploadedAsset?.url),
+  });
 }

@@ -1,29 +1,38 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { logAudit, getIp } from '@/lib/audit';
+import { requireActiveSession } from '@/lib/authz';
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (session.user.role !== 'ADMIN')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['ADMIN']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
   const property = await prisma.property.findUnique({
     where: { id },
-    select: { id: true, address: true, landlordId: true, isVerified: true },
+    select: {
+      id: true,
+      address: true,
+      landlordId: true,
+      isVerified: true,
+      landlord: { select: { deletedAt: true, isSuspended: true } },
+    },
   });
 
   if (!property)
     return NextResponse.json({ error: 'Property not found' }, { status: 404 });
+  if (property.landlord.deletedAt)
+    return NextResponse.json({ error: 'Cannot verify a property for a deleted landlord' }, { status: 409 });
+  if (property.landlord.isSuspended)
+    return NextResponse.json({ error: 'Cannot verify a property for a suspended landlord' }, { status: 409 });
+  if (property.isVerified)
+    return NextResponse.json({ error: 'Property is already verified' }, { status: 409 });
 
   await prisma.property.update({
     where: { id },

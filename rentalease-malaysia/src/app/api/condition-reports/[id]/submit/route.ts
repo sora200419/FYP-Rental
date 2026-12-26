@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { createNotification } from '@/lib/notifications';
 import { getTenantConditionsHref } from '@/lib/conditionReports';
+import { getReviewNotificationRecipient } from '@/lib/conditionReportWorkflow';
 
 const MOVE_IN_OUT_MIN_PHOTOS = 6;
 const MOVE_IN_OUT_MIN_CHECKLIST = 4;
@@ -13,9 +13,9 @@ export async function PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
@@ -36,7 +36,10 @@ export async function PATCH(
         },
       },
       _count: {
-        select: { photos: true, checklistItems: true },
+        select: {
+          photos: { where: { uploadedById: session.user.id } },
+          checklistItems: true,
+        },
       },
     },
   });
@@ -79,17 +82,36 @@ export async function PATCH(
       );
   }
 
-  await prisma.conditionReport.update({
-    where: { id },
+  const updated = await prisma.conditionReport.updateMany({
+    where: {
+      id,
+      createdById: session.user.id,
+      status: { in: ['DRAFT', 'CORRECTION_REQUESTED'] },
+    },
     data: {
       status: 'PENDING_REVIEW',
       submittedAt: new Date(),
+      reviewDecision: null,
+      reviewedById: null,
+      reviewedAt: null,
       correctionNote: null,
     },
   });
 
+  if (updated.count === 0) {
+    return NextResponse.json(
+      { error: 'Report status changed. Please refresh and try again.' },
+      { status: 409 },
+    );
+  }
+
   const landlordId = report.tenancy.room.property.landlordId;
-  const isCreatorLandlord = landlordId === session.user.id;
+  const recipientId = getReviewNotificationRecipient({
+    creatorId: report.createdById,
+    landlordId,
+    tenantId: report.tenancy.tenant.id,
+  });
+  const recipientIsLandlord = recipientId === landlordId;
   const reportTypeLabel =
     report.type === 'MOVE_IN'
       ? 'Move-in'
@@ -97,9 +119,9 @@ export async function PATCH(
         ? 'Move-out'
         : 'Inspection';
 
-  if (isCreatorLandlord) {
+  if (!recipientIsLandlord) {
     await createNotification(
-      report.tenancy.tenant.id,
+      recipientId,
       'CONDITION_REPORT_SUBMITTED',
       `${reportTypeLabel} condition report ready for review`,
       `Your landlord submitted a ${reportTypeLabel.toLowerCase()} condition report for ${report.tenancy.room.property.address}. Please review and respond.`,
@@ -107,7 +129,7 @@ export async function PATCH(
     );
   } else {
     await createNotification(
-      landlordId,
+      recipientId,
       'CONDITION_REPORT_SUBMITTED',
       `${reportTypeLabel} condition report ready for review`,
       `${report.tenancy.tenant.name} submitted a ${reportTypeLabel.toLowerCase()} condition report. Please review and respond.`,

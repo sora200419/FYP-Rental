@@ -1,22 +1,20 @@
 // GET /api/files/kyc/[submissionId]/[part]   part = front | back | selfie
-// Redirects to a short-lived signed link for one KYC image. Only the user who
+// Streams a private KYC image through this origin. Only the user who
 // submitted it and admins may open it.
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { getAssetAccessUrl } from '@/lib/cloudinary';
+import { requireActiveSession } from '@/lib/authz';
 import { KYC_IMAGE_PARTS, type KycImagePart } from '@/lib/privateFiles';
-import { privateRedirect } from '@/lib/privateFileResponse';
+import { proxyPrivateAsset } from '@/lib/privateFileResponse';
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ submissionId: string; part: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
+  const auth = await requireActiveSession();
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { submissionId, part } = await params;
   if (!KYC_IMAGE_PARTS.includes(part as KycImagePart)) {
@@ -50,5 +48,5 @@ export async function GET(
         ? { url: submission.icBackUrl, publicId: submission.icBackPublicId }
         : { url: submission.selfieUrl, publicId: submission.selfiePublicId };
 
-  return privateRedirect(getAssetAccessUrl(asset));
+  return proxyPrivateAsset(getAssetAccessUrl(asset));
 }

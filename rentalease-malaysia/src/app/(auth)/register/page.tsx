@@ -8,33 +8,21 @@ import { passwordSchema, PASSWORD_MIN_LENGTH } from '@/lib/passwordPolicy';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { PasswordInput } from '@/components/ui/PasswordInput';
-
-const IC_REGEX = /^\d{6}-?\d{2}-?\d{4}$/;
-
-function isValidIcDate(ic: string): boolean {
-  const digits = ic.replace(/-/g, '');
-  const mm = parseInt(digits.slice(2, 4), 10);
-  const dd = parseInt(digits.slice(4, 6), 10);
-  const yy = parseInt(digits.slice(0, 2), 10);
-  const currentYY = new Date().getFullYear() % 100;
-  const year = yy > currentYY ? 1900 + yy : 2000 + yy;
-  const date = new Date(year, mm - 1, dd);
-  return date.getFullYear() === year && date.getMonth() === mm - 1 && date.getDate() === dd;
-}
+import { formatMalaysianIcInput, isValidMalaysianIc } from '@/lib/icRedaction';
 
 const registerSchema = z
   .object({
-    name: z.string().min(2, 'Name must be at least 2 characters'),
-    email: z.string().email('Invalid email address'),
+    name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+    email: z.string().trim().email('Invalid email address').max(254),
     password: passwordSchema,
     confirmPassword: z.string().min(1, 'Please confirm your password'),
     role: z.enum(['LANDLORD', 'TENANT']),
-    phone: z.string().min(1, 'Phone number is required'),
+    phone: z.string().trim().min(1, 'Phone number is required').max(30),
     icNumber: z
       .string()
+      .trim()
       .min(1, 'IC number is required')
-      .regex(IC_REGEX, 'Invalid format - e.g. 900101-14-5678')
-      .refine(isValidIcDate, 'Invalid date in IC number'),
+      .refine(isValidMalaysianIc, 'Enter a valid 12-digit Malaysian IC number (e.g. 900101-14-5678)'),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'Passwords do not match',
@@ -65,17 +53,18 @@ export default function RegisterPage() {
     setServerError(null);
 
     try {
-      const { confirmPassword: _, ...fields } = data;
+      const { confirmPassword, ...fields } = data;
+      void confirmPassword;
       const formData = new FormData();
       Object.entries(fields).forEach(([key, value]) => {
         if (value !== undefined && value !== '') formData.append(key, value);
       });
 
       const response = await fetch('/api/register', { method: 'POST', body: formData });
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as { error?: string } | null;
 
       if (!response.ok) {
-        setServerError(result.error || 'Registration failed');
+        setServerError(result?.error || 'Registration failed');
         return;
       }
 
@@ -112,7 +101,7 @@ export default function RegisterPage() {
           <p className="mt-2 text-[10px] uppercase tracking-widest text-white/30">Malaysia</p>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-4">
           <div>
             <label className={LABEL}>Full Name</label>
             <input
@@ -162,14 +151,13 @@ export default function RegisterPage() {
                   className={INPUT}
                   onChange={(e) => {
                     const el = e.target;
-                    const cursor = el.selectionStart ?? el.value.length;
-                    const digits = el.value.replace(/\D/g, '').slice(0, 12);
-                    let formatted = digits;
-                    if (digits.length > 6) formatted = digits.slice(0, 6) + '-' + digits.slice(6);
-                    if (digits.length > 8) formatted = formatted.slice(0, 9) + '-' + digits.slice(8);
+                    const { formatted, cursor } = formatMalaysianIcInput(
+                      el.value,
+                      el.selectionStart,
+                    );
                     el.value = formatted;
                     requestAnimationFrame(() => el.setSelectionRange(cursor, cursor));
-                    icRhfOnChange(e);
+                    void icRhfOnChange(e);
                   }}
                 />
               );

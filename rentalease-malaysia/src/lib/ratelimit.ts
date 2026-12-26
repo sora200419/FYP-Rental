@@ -5,6 +5,7 @@
 // (email, IP, tenancyId, agreementId). For auth-style endpoints we compose
 // `${email}:${ip}` so an attacker can't lock out a victim by hammering their email
 // from a single attacker IP — see authorize() in lib/auth.ts.
+import { randomUUID } from 'crypto';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
 
@@ -54,6 +55,14 @@ export const loginRateLimit = new Ratelimit({
   redis,
   limiter: Ratelimit.slidingWindow(5, '15 m'),
   prefix: 'rl:login',
+  analytics: true,
+});
+
+// Secondary login cap per email regardless of IP to blunt distributed brute force.
+export const loginEmailRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(20, '15 m'),
+  prefix: 'rl:login:email',
   analytics: true,
 });
 
@@ -113,6 +122,38 @@ export const uploadRateLimit = new Ratelimit({
   analytics: true,
 });
 
+// Agreement PDF rendering is CPU/memory intensive; cap per user.
+export const pdfDownloadRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(30, '1 h'),
+  prefix: 'rl:pdf:download',
+  analytics: true,
+});
+
+// Forgot-password per IP to prevent spraying many victim emails from one host.
+export const forgotPasswordIpRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(10, '15 m'),
+  prefix: 'rl:forgot-password:ip',
+  analytics: true,
+});
+
+// Profile updates: 20 per user per 15 minutes.
+export const profileUpdateRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(20, '15 m'),
+  prefix: 'rl:profile:update',
+  analytics: true,
+});
+
+// Messaging: 30 messages per user per minute.
+export const messageRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(30, '1 m'),
+  prefix: 'rl:messages:send',
+  analytics: true,
+});
+
 /**
  * Helper: try to enforce a rate limit and return whether the request should
  * proceed. Swallows Redis outages (logs them) and returns true so we don't
@@ -135,5 +176,53 @@ export async function enforceLimit(
   } catch (err) {
     console.error('[ratelimit] Redis unavailable, allowing request:', err);
     return { allowed: true };
+  }
+}
+
+const RELEASE_LOCK_SCRIPT =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+
+/**
+ * Serialises critical sections (such as shared-wallet blockchain nonce allocation)
+ * across serverless instances using an Upstash Redis SET NX PX lock.
+ */
+export async function withDistributedLock<T>(
+  key: string,
+  ttlMs: number,
+  fn: () => Promise<T>,
+  options: { maxWaitMs?: number; retryDelayMs?: number } = {},
+): Promise<T> {
+  if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
+    return fn();
+  }
+
+  const maxWaitMs = options.maxWaitMs ?? 15_000;
+  const retryDelayMs = options.retryDelayMs ?? 150;
+  const token = randomUUID();
+  const deadline = Date.now() + maxWaitMs;
+  let acquired = false;
+
+  try {
+    while (Date.now() <= deadline) {
+      const result = await redis.set(key, token, { nx: true, px: ttlMs });
+      if (result === 'OK') {
+        acquired = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  } catch (err) {
+    console.error('[lock] Redis unavailable, proceeding without lock:', err);
+    return fn();
+  }
+
+  if (!acquired) {
+    throw new Error('Could not acquire lock before timeout');
+  }
+
+  try {
+    return await fn();
+  } finally {
+    await redis.eval(RELEASE_LOCK_SCRIPT, [key], [token]).catch(() => null);
   }
 }

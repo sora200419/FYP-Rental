@@ -1,15 +1,28 @@
 import { prisma } from './prisma';
 import { syncRoomAvailability } from './roomAvailability';
-import { deletePaymentProof } from './cloudinary';
+import { deletePaymentProof, deletePrivateAsset } from './cloudinary';
+import { getUnstartedTenancyCancellationBlocker } from './tenancyLifecycle';
+
+export class TenancyNotFoundError extends Error {
+  constructor(message = 'Tenancy not found.') {
+    super(message);
+    this.name = 'TenancyNotFoundError';
+  }
+}
+
+export class TenancyCancellationBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TenancyCancellationBlockedError';
+  }
+}
 
 /**
  * Hard-deletes an invitation or a tenancy that has not started (decline,
  * withdraw, landlord cancel, invitation expiry) and frees its room.
  *
- * The caller must already have checked getUnstartedTenancyCancellationBlocker.
- * The audit row is written in the same transaction as the delete, and keeps
- * the landlord and property IDs so landlord pages can redirect old links
- * (see lib/landlordTenancyRedirect.ts).
+ * Re-locks the Tenancy row and checks getUnstartedTenancyCancellationBlocker
+ * inside the transaction to prevent TOCTOU races against signing or deposit upload.
  */
 export async function deleteUnstartedTenancy(params: {
   tenancyId: string;
@@ -18,16 +31,45 @@ export async function deleteUnstartedTenancy(params: {
   reason: string;
   ipAddress?: string | null;
 }): Promise<void> {
-  const tenancy = await prisma.tenancy.findUniqueOrThrow({
-    where: { id: params.tenancyId },
-    select: {
-      roomId: true,
-      room: { select: { propertyId: true, property: { select: { landlordId: true } } } },
-      depositProofs: { select: { publicId: true } },
-    },
-  });
+  const assets = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Tenancy" WHERE id = ${params.tenancyId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new TenancyNotFoundError();
+    }
 
-  await prisma.$transaction(async (tx) => {
+    const tenancy = await tx.tenancy.findUnique({
+      where: { id: params.tenancyId },
+      select: {
+        status: true,
+        depositStatus: true,
+        depositAmount: true,
+        roomId: true,
+        room: { select: { propertyId: true, property: { select: { landlordId: true } } } },
+        agreement: {
+          select: {
+            status: true,
+            signatureProofs: { select: { fileUrl: true, publicId: true } },
+          },
+        },
+        depositProofs: { select: { imageUrl: true, publicId: true } },
+      },
+    });
+    if (!tenancy) {
+      throw new TenancyNotFoundError();
+    }
+
+    const blocker = getUnstartedTenancyCancellationBlocker({
+      tenancyStatus: tenancy.status,
+      depositStatus: tenancy.depositStatus,
+      depositAmount: tenancy.depositAmount,
+      agreementStatus: tenancy.agreement?.status,
+    });
+    if (blocker) {
+      throw new TenancyCancellationBlockedError(blocker);
+    }
+
     await tx.auditLog.create({
       data: {
         actorId: params.actorId,
@@ -47,7 +89,19 @@ export async function deleteUnstartedTenancy(params: {
     await tx.depositProof.deleteMany({ where: { tenancyId: params.tenancyId } });
     await tx.tenancy.delete({ where: { id: params.tenancyId } });
     await syncRoomAvailability(tx, tenancy.roomId);
+
+    return {
+      depositProofs: tenancy.depositProofs,
+      signatureProofs: tenancy.agreement?.signatureProofs ?? [],
+    };
   });
 
-  await Promise.allSettled(tenancy.depositProofs.map((p) => deletePaymentProof(p.publicId)));
+  await Promise.allSettled([
+    ...assets.depositProofs.map((p) =>
+      deletePaymentProof({ url: p.imageUrl, publicId: p.publicId }),
+    ),
+    ...assets.signatureProofs.map((p) =>
+      deletePrivateAsset({ url: p.fileUrl, publicId: p.publicId }),
+    ),
+  ]);
 }

@@ -1,8 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AgreementSuggestionDiff from './AgreementSuggestionDiff';
+import { ConfirmModal } from './ConfirmModal';
+import { useToast } from './ToastProvider';
+import { safeParseJson } from '@/lib/safeJson';
 
 interface Props {
   agreementId: string;
@@ -31,6 +34,7 @@ export default function AgreementEditor({
   changeRequests = [],
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
 
   const [content, setContent] = useState(initialContent);
   const [isSaving, setIsSaving] = useState(false);
@@ -40,11 +44,19 @@ export default function AgreementEditor({
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [analysisSuccess, setAnalysisSuccess] = useState(false);
   const [resolvedRequestIds, setResolvedRequestIds] = useState<string[]>([]);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
   const [instruction, setInstruction] = useState('');
   const [aiState, setAiState] = useState<AiState>({ status: 'idle' });
 
   const isDirty = content !== initialContent;
+  const canSave = isDirty || resolvedRequestIds.length > 0;
+
+  useEffect(() => {
+    setContent((prev) => (prev === initialContent ? prev : !isDirty ? initialContent : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialContent]);
+
   const pendingRequestCount = changeRequests.filter(
     (request) =>
       request.status === 'PENDING' &&
@@ -68,19 +80,24 @@ export default function AgreementEditor({
         }),
       });
 
-      const data = await res.json();
+      const data = await safeParseJson<{ error?: string }>(res);
 
       if (!res.ok) {
-        setSaveError(data.error || 'Failed to save.');
+        const msg = data?.error || 'Failed to save.';
+        setSaveError(msg);
+        toast.error(msg);
         return;
       }
 
       setSaveSuccess(true);
+      toast.success('Agreement saved as draft.');
       setResolvedRequestIds([]);
       router.refresh();
       setTimeout(() => setSaveSuccess(false), 4000);
     } catch {
-      setSaveError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setSaveError(msg);
+      toast.error(msg);
     } finally {
       setIsSaving(false);
     }
@@ -88,10 +105,10 @@ export default function AgreementEditor({
 
   const handleRefreshAnalysis = async () => {
     if (isDirty) {
-      setAnalysisError(
-        'Save your latest agreement edits before refreshing AI analysis.',
-      );
+      const msg = 'Save your latest agreement edits before refreshing AI analysis.';
+      setAnalysisError(msg);
       setAnalysisSuccess(false);
+      toast.info(msg);
       return;
     }
 
@@ -104,18 +121,25 @@ export default function AgreementEditor({
         method: 'POST',
       });
 
-      const data = await res.json();
+      const data = await safeParseJson<{ error?: string }>(res);
 
-      if (!res.ok) {
-        setAnalysisError(data.error || 'Failed to refresh AI analysis.');
+      if (!res.ok || !data) {
+        const msg =
+          data?.error ||
+          'Request timed out or server returned an unexpected response. Please try again.';
+        setAnalysisError(msg);
+        toast.error(msg);
         return;
       }
 
       setAnalysisSuccess(true);
+      toast.success('AI analysis refreshed.');
       router.refresh();
       setTimeout(() => setAnalysisSuccess(false), 3000);
     } catch {
-      setAnalysisError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setAnalysisError(msg);
+      toast.error(msg);
     } finally {
       setIsRefreshingAnalysis(false);
     }
@@ -137,12 +161,17 @@ export default function AgreementEditor({
         }),
       });
 
-      const data = await res.json();
+      const data = await safeParseJson<{
+        error?: string;
+        suggestedContent?: string;
+      }>(res);
 
-      if (!res.ok) {
+      if (!res.ok || !data?.suggestedContent) {
         setAiState({
           status: 'error',
-          message: data.error || 'AI request failed.',
+          message:
+            data?.error ||
+            'Request timed out or server returned an unexpected response. Please try again.',
         });
         return;
       }
@@ -161,18 +190,20 @@ export default function AgreementEditor({
     setContent(aiState.content);
     setAiState({ status: 'idle' });
     setInstruction('');
+    toast.info('AI suggestion applied to editor.');
   };
 
   const handleDiscardSuggestion = () => {
     setAiState({ status: 'idle' });
   };
 
-  const handleReset = () => {
-    if (!confirm('Reset all changes to the last saved version?')) return;
+  const handleConfirmReset = () => {
     setContent(initialContent);
     setAiState({ status: 'idle' });
     setSaveError(null);
     setAnalysisError(null);
+    setResetConfirmOpen(false);
+    toast.info('Reverted to last saved version.');
   };
 
   return (
@@ -314,11 +345,12 @@ export default function AgreementEditor({
             className="flex-1 border border-blue-200 bg-white rounded-lg px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-300 transition-colors"
             disabled={aiState.status === 'loading'}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleAiAssist();
+              if (e.key === 'Enter') void handleAiAssist();
             }}
           />
           <button
-            onClick={handleAiAssist}
+            type="button"
+            onClick={() => { void handleAiAssist(); }}
             disabled={
               aiState.status === 'loading' || instruction.trim().length < 10
             }
@@ -343,12 +375,14 @@ export default function AgreementEditor({
               </p>
               <div className="flex gap-2">
                 <button
+                  type="button"
                   onClick={handleDiscardSuggestion}
                   className="text-xs text-blue-600 hover:text-blue-800 font-medium transition-colors"
                 >
                   Discard
                 </button>
                 <button
+                  type="button"
                   onClick={handleApplySuggestion}
                   className="text-xs bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] font-semibold px-3 py-1 rounded-md transition-opacity"
                 >
@@ -388,8 +422,9 @@ export default function AgreementEditor({
           </div>
           {isDirty && (
             <button
-              onClick={handleReset}
-              className="text-xs text-gray-400 hover:text-gray-600 hover:underline"
+              type="button"
+              onClick={() => setResetConfirmOpen(true)}
+              className="text-xs text-gray-500 hover:text-gray-700 hover:underline"
             >
               Reset to saved
             </button>
@@ -440,25 +475,37 @@ export default function AgreementEditor({
           {!saveError && !saveSuccess && !analysisError && !analysisSuccess && isDirty && (
             <p className="text-amber-600 text-xs">You have unsaved changes.</p>
           )}
-          {!saveError && !saveSuccess && !analysisError && !analysisSuccess && !isDirty && (
+          {!saveError && !saveSuccess && !analysisError && !analysisSuccess && !canSave && (
             <p className="text-gray-400 text-xs">No unsaved changes.</p>
           )}
         </div>
         <button
-          onClick={handleRefreshAnalysis}
+          type="button"
+          onClick={() => { void handleRefreshAnalysis(); }}
           disabled={isRefreshingAnalysis || isSaving || isDirty}
           className="border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed text-gray-600 text-sm font-semibold px-4 py-2.5 rounded-lg transition-colors"
         >
           {isRefreshingAnalysis ? 'Refreshing AI...' : 'Refresh AI Analysis'}
         </button>
         <button
-          onClick={handleSave}
-          disabled={isSaving || !isDirty}
+          type="button"
+          onClick={() => { void handleSave(); }}
+          disabled={isSaving || !canSave}
           className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed text-[#1C2740] text-sm font-semibold px-6 py-2.5 rounded-lg transition-opacity"
         >
           {isSaving ? 'Saving...' : 'Save Changes'}
         </button>
       </div>
+
+      <ConfirmModal
+        open={resetConfirmOpen}
+        title="Reset unsaved changes?"
+        description="All edits since your last save will be discarded and replaced with the saved version."
+        confirmLabel="Reset Changes"
+        tone="warning"
+        onConfirm={handleConfirmReset}
+        onCancel={() => setResetConfirmOpen(false)}
+      />
     </div>
   );
 }

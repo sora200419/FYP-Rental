@@ -6,6 +6,8 @@ import { PageHeader, StatCard } from '@/components/ui/RedesignPrimitives';
 import { AdminNav } from '@/components/ui/AdminTabBar';
 import SuspendButton from '@/components/ui/SuspendButton';
 import DeleteUserButton from '@/components/ui/DeleteUserButton';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 
 function getKycBadge(isVerified: boolean, kycStatus: string | null) {
   if (isVerified) return { label: 'Verified', cls: 'bg-[rgba(74,222,128,0.12)] text-[#4ade80]' };
@@ -17,7 +19,7 @@ function getKycBadge(isVerified: boolean, kycStatus: string | null) {
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; role?: string; status?: string }>;
+  searchParams: Promise<{ q?: string; role?: string; status?: string; page?: string }>;
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
@@ -27,11 +29,18 @@ export default async function AdminUsersPage({
   const roleFilter = params.role ?? 'all';
   const safeRole = (['LANDLORD', 'TENANT'] as const).find((r) => r === params.role) ?? null;
   const statusFilter = params.status ?? 'all';
+  const requestedPage = parsePageParam(params.page);
+  const pageSize = 20;
 
   const where = {
     role: safeRole ?? { not: 'ADMIN' as const },
-    ...(statusFilter === 'suspended' && { isSuspended: true }),
-    ...(statusFilter === 'active' && { isSuspended: false }),
+    ...(statusFilter === 'deleted'
+      ? { deletedAt: { not: null } }
+      : {
+          deletedAt: null,
+          ...(statusFilter === 'suspended' && { isSuspended: true }),
+          ...(statusFilter === 'active' && { isSuspended: false }),
+        }),
     ...(q && {
       OR: [
         { name: { contains: q, mode: 'insensitive' as const } },
@@ -40,36 +49,46 @@ export default async function AdminUsersPage({
     }),
   };
 
-  const [users, totalCount, suspendedCount, landlordCount, tenantCount] = await Promise.all([
-    prisma.user.findMany({
-      where,
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        isVerified: true,
-        isSuspended: true,
-        deletedAt: true,
-        deletedReason: true,
-        createdAt: true,
-        kycSubmission: { select: { status: true } },
-        ownedProperties: {
-          where: { isVerified: true },
-          select: { id: true },
-        },
-        tenancies: {
-          where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] } },
-          select: { id: true },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.user.count({ where: { role: { not: 'ADMIN' } } }),
-    prisma.user.count({ where: { role: { not: 'ADMIN' }, isSuspended: true } }),
-    prisma.user.count({ where: { role: 'LANDLORD' } }),
-    prisma.user.count({ where: { role: 'TENANT' } }),
+  const [filteredTotal, totalCount, suspendedCount, landlordCount, tenantCount] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.count({ where: { role: { not: 'ADMIN' }, deletedAt: null } }),
+    prisma.user.count({ where: { role: { not: 'ADMIN' }, isSuspended: true, deletedAt: null } }),
+    prisma.user.count({ where: { role: 'LANDLORD', deletedAt: null } }),
+    prisma.user.count({ where: { role: 'TENANT', deletedAt: null } }),
   ]);
+
+  const pagination = buildPaginationMeta({
+    total: filteredTotal,
+    page: requestedPage,
+    pageSize,
+  });
+
+  const users = await prisma.user.findMany({
+    where,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isVerified: true,
+      isSuspended: true,
+      deletedAt: true,
+      deletedReason: true,
+      createdAt: true,
+      kycSubmission: { select: { status: true } },
+      ownedProperties: {
+        where: { isVerified: true },
+        select: { id: true },
+      },
+      tenancies: {
+        where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] } },
+        select: { id: true },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
 
   return (
     <div className="max-w-5xl">
@@ -108,13 +127,14 @@ export default async function AdminUsersPage({
           defaultValue={statusFilter}
           className="bg-white/5 border border-[rgba(196,154,60,0.2)] text-white rounded-lg px-3 py-2 text-sm focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
         >
-          <option value="all">All statuses</option>
+          <option value="all">All active &amp; suspended</option>
           <option value="active">Active</option>
           <option value="suspended">Suspended</option>
+          <option value="deleted">Deleted</option>
         </select>
         <button
           type="submit"
-          className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 md:col-span-3"
+          className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] hover:opacity-90 md:col-span-3"
         >
           Filter
         </button>
@@ -174,6 +194,11 @@ export default async function AdminUsersPage({
                     <p className="mt-1 text-xs text-white/40">
                       {activityLabel} · Joined {new Date(user.createdAt).toLocaleDateString('en-MY')}
                     </p>
+                    {user.deletedAt && user.deletedReason && (
+                      <p className="mt-1 text-xs text-[#f87171]/80">
+                        Deletion reason: {user.deletedReason}
+                      </p>
+                    )}
                   </div>
                   {!user.deletedAt && (
                     <div className="flex shrink-0 items-center gap-2">
@@ -191,6 +216,15 @@ export default async function AdminUsersPage({
           })}
         </div>
       )}
+
+      <PaginationNav
+        basePath="/dashboard/admin/users"
+        params={{ q, role: roleFilter, status: statusFilter }}
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="users"
+      />
     </div>
   );
 }

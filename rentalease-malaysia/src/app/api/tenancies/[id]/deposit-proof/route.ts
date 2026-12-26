@@ -1,30 +1,33 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { uploadProofDocument, deletePaymentProof } from '@/lib/cloudinary';
 import { validateUpload } from '@/lib/uploadValidation';
 import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
-
+import { requireActiveSession } from '@/lib/authz';
+import { isZeroDeposit } from '@/lib/tenancyLifecycle';
+import { depositProofFileHref, isPdfAssetUrl } from '@/lib/privateFiles';
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'TENANT') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: tenancyId } = await params;
 
   const tenancy = await prisma.tenancy.findUnique({
     where: { id: tenancyId },
-    include: {
-      depositProofs: { select: { id: true, publicId: true } },
+    select: {
+      id: true,
+      tenantId: true,
+      status: true,
+      depositAmount: true,
+      depositStatus: true,
       room: {
-        include: {
+        select: {
           property: { select: { landlordId: true, address: true } },
         },
       },
@@ -36,6 +39,13 @@ export async function POST(
     return NextResponse.json({ error: 'Tenancy not found' }, { status: 404 });
   }
 
+  if (isZeroDeposit(tenancy.depositAmount)) {
+    return NextResponse.json(
+      { error: 'No security deposit is required for this tenancy.' },
+      { status: 400 },
+    );
+  }
+
   if (tenancy.depositStatus === 'PAID') {
     return NextResponse.json(
       { error: 'Deposit is already confirmed as paid' },
@@ -43,10 +53,6 @@ export async function POST(
     );
   }
 
-  // A deposit can only be paid on a tenancy the tenant has accepted. Without
-  // this check a tenant could upload proof while still INVITED, and landlord
-  // approval would move the tenancy to PENDING — skipping the invitation
-  // response and its identity-verification gate.
   if (tenancy.status !== 'PENDING' && tenancy.status !== 'ACTIVE') {
     return NextResponse.json(
       { error: 'Deposit proof can only be uploaded for an accepted, ongoing tenancy.' },
@@ -63,7 +69,13 @@ export async function POST(
     return NextResponse.json({ error: rate.message }, { status: 429 });
   }
 
-  const formData = await request.formData();
+  let formData: FormData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return NextResponse.json({ error: 'Invalid form data' }, { status: 400 });
+  }
+
   const validation = await validateUpload(formData.get('file'), {
     allowed: ['jpeg', 'png', 'webp', 'pdf'],
   });
@@ -78,30 +90,87 @@ export async function POST(
     'rentalease/deposit-proofs',
   );
 
-  if (tenancy.depositProofs.length > 0) {
-    await Promise.allSettled(
-      tenancy.depositProofs.map((p) => deletePaymentProof(p.publicId).catch(() => null)),
+  let txResult: {
+    conflict: string | null;
+    conflictStatus?: number;
+    createdProofId?: string;
+    oldAssets: { url: string; publicId: string }[];
+  };
+  try {
+    txResult = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Tenancy" WHERE id = ${tenancyId} FOR UPDATE`;
+      const fresh = await tx.tenancy.findUnique({
+        where: { id: tenancyId },
+        select: {
+          status: true,
+          depositAmount: true,
+          depositStatus: true,
+          depositProofs: { select: { imageUrl: true, publicId: true } },
+        },
+      });
+      if (!fresh) {
+        return { conflict: 'Tenancy not found', conflictStatus: 404, oldAssets: [] };
+      }
+      if (isZeroDeposit(fresh.depositAmount)) {
+        return {
+          conflict: 'No security deposit is required for this tenancy.',
+          conflictStatus: 400,
+          oldAssets: [],
+        };
+      }
+      if (fresh.depositStatus === 'PAID') {
+        return { conflict: 'Deposit is already confirmed as paid', conflictStatus: 409, oldAssets: [] };
+      }
+      if (fresh.status !== 'PENDING' && fresh.status !== 'ACTIVE') {
+        return {
+          conflict: 'Deposit proof can only be uploaded for an accepted, ongoing tenancy.',
+          conflictStatus: 409,
+          oldAssets: [],
+        };
+      }
+
+      const oldAssets = fresh.depositProofs.map((p) => ({
+        url: p.imageUrl,
+        publicId: p.publicId,
+      }));
+      await tx.depositProof.deleteMany({ where: { tenancyId } });
+      const created = await tx.depositProof.create({
+        data: {
+          tenancyId,
+          imageUrl: uploadResult.url,
+          publicId: uploadResult.publicId,
+          uploadedById: session.user.id,
+        },
+        select: { id: true },
+      });
+      await tx.tenancy.update({
+        where: { id: tenancyId },
+        data: {
+          depositStatus: 'UNDER_REVIEW',
+          depositRejectionReason: null,
+        },
+      });
+
+      return { conflict: null, createdProofId: created.id, oldAssets };
+    });
+  } catch (err) {
+    await deletePaymentProof(uploadResult).catch(() => null);
+    throw err;
+  }
+
+  if (txResult.conflict || !txResult.createdProofId) {
+    await deletePaymentProof(uploadResult).catch(() => null);
+    return NextResponse.json(
+      { error: txResult.conflict ?? 'Upload failed' },
+      { status: txResult.conflictStatus ?? 409 },
     );
   }
 
-  await prisma.$transaction([
-    prisma.depositProof.deleteMany({ where: { tenancyId } }),
-    prisma.depositProof.create({
-      data: {
-        tenancyId,
-        imageUrl: uploadResult.url,
-        publicId: uploadResult.publicId,
-        uploadedById: session.user.id,
-      },
-    }),
-    prisma.tenancy.update({
-      where: { id: tenancyId },
-      data: {
-        depositStatus: 'UNDER_REVIEW',
-        depositRejectionReason: null,
-      },
-    }),
-  ]);
+  if (txResult.oldAssets.length > 0) {
+    await Promise.allSettled(
+      txResult.oldAssets.map((asset) => deletePaymentProof(asset).catch(() => null)),
+    );
+  }
 
   await createNotification(
     tenancy.room.property.landlordId,
@@ -111,5 +180,10 @@ export async function POST(
     `/dashboard/landlord/tenancies/${tenancyId}`,
   );
 
-  return NextResponse.json({ ok: true, imageUrl: uploadResult.url });
+  return NextResponse.json({
+    ok: true,
+    proofId: txResult.createdProofId,
+    imageUrl: depositProofFileHref(txResult.createdProofId),
+    isPdf: isPdfAssetUrl(uploadResult.url),
+  });
 }

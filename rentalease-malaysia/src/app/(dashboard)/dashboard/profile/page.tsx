@@ -4,12 +4,16 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import ProfileForm from '@/components/ui/ProfileForm';
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher';
+import LandlordPaymentDetailsForm from '@/components/ui/LandlordPaymentDetailsForm';
+import { duitNowQrFileHref } from '@/lib/privateFiles';
+import { localeFor, t, tc, toLanguage } from '@/lib/i18n';
 
 export default async function ProfilePage() {
   const session = await getServerSession(authOptions);
   if (!session) redirect('/login');
+  const lang = toLanguage(session.user.language);
 
-  // Fetch the full user record — we need icNumber, phone, name for pre-filling the form
+  // Fetch the full user record — we need icNumber, phone, name and landlord payout info
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
     select: {
@@ -20,6 +24,10 @@ export default async function ProfilePage() {
       icNumber: true,
       isVerified: true,
       role: true,
+      bankName: true,
+      bankAccountNo: true,
+      bankAccountHolder: true,
+      duitNowQrUrl: true,
       createdAt: true,
     },
   });
@@ -45,50 +53,53 @@ export default async function ProfilePage() {
         });
 
   const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString('en-MY', {
+    new Date(date).toLocaleDateString(localeFor(lang), {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
     });
 
   const isVerified = user.isVerified;
+  const roleLabel =
+    user.role === 'LANDLORD'
+      ? t('role_LANDLORD', lang)
+      : user.role === 'TENANT'
+        ? t('role_TENANT', lang)
+        : t('role_ADMIN', lang);
 
   return (
     <div className="max-w-2xl">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">My Profile</h1>
+        <h1 className="text-2xl font-bold text-white">{t('profile_title', lang)}</h1>
         <p className="text-white/50 mt-1 text-sm">
-          Manage your personal information and identity verification.
+          {t('profile_desc', lang)}
         </p>
       </div>
 
       {/* Account overview card — read-only summary for context */}
       <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6 mb-6">
         <h2 className="text-xs font-semibold text-white/30 uppercase tracking-wider mb-4">
-          Account Overview
+          {t('profile_account_overview', lang)}
         </h2>
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div>
-            <p className="text-white/40">Member Since</p>
+            <p className="text-white/40">{t('profile_member_since', lang)}</p>
             <p className="font-medium text-white mt-0.5">
               {formatDate(user.createdAt)}
             </p>
           </div>
           <div>
-            <p className="text-white/40">Role</p>
-            <p className="font-medium text-white mt-0.5 capitalize">
-              {user.role.toLowerCase()}
-            </p>
+            <p className="text-white/40">{t('profile_role', lang)}</p>
+            <p className="font-medium text-white mt-0.5">{roleLabel}</p>
           </div>
           <div>
-            <p className="text-white/40">Agreements</p>
+            <p className="text-white/40">{t('profile_agreements', lang)}</p>
             <p className="font-medium text-white mt-0.5">
-              {agreementCount}{' '}
-              {agreementCount === 1 ? 'agreement' : 'agreements'}
+              {tc('profile_agreement', agreementCount, lang)}
             </p>
           </div>
           <div>
-            <p className="text-white/40">Verification</p>
+            <p className="text-white/40">{t('profile_verification', lang)}</p>
             <div className="mt-0.5 flex items-center gap-2">
               <p className={`font-medium ${
                 isVerified ? 'text-[#4ade80]'
@@ -96,19 +107,19 @@ export default async function ProfilePage() {
                 : kycSubmission?.status === 'REJECTED' ? 'text-[#f87171]'
                 : 'text-[#E8B84B]'
               }`}>
-                {isVerified ? 'Verified'
-                  : kycSubmission?.status === 'PENDING' ? 'Under review'
-                  : kycSubmission?.status === 'REJECTED' ? 'Rejected'
-                  : 'Not started'}
+                {isVerified ? t('profile_verified', lang)
+                  : kycSubmission?.status === 'PENDING' ? t('profile_under_review', lang)
+                  : kycSubmission?.status === 'REJECTED' ? t('profile_rejected', lang)
+                  : t('profile_not_started', lang)}
               </p>
               {!isVerified && !kycSubmission && (
                 <a href="/dashboard/kyc" className="text-xs text-[#C49A3C] hover:text-[#E8B84B] transition-colors font-medium">
-                  Verify now →
+                  {t('profile_verify_now', lang)}
                 </a>
               )}
               {kycSubmission?.status === 'REJECTED' && (
                 <a href="/dashboard/kyc" className="text-xs text-[#f87171] hover:text-[#fca5a5] transition-colors font-medium">
-                  Resubmit →
+                  {t('profile_resubmit', lang)}
                 </a>
               )}
             </div>
@@ -122,7 +133,7 @@ export default async function ProfilePage() {
       </div>
 
       {/* Profile edit form */}
-      <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
+      <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6 mb-6">
         <ProfileForm
           initialName={user.name}
           initialPhone={user.phone}
@@ -132,6 +143,18 @@ export default async function ProfilePage() {
           role={user.role}
         />
       </div>
+
+      {/* Landlord payout bank details & DuitNow QR */}
+      {user.role === 'LANDLORD' && (
+        <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
+          <LandlordPaymentDetailsForm
+            initialBankName={user.bankName}
+            initialBankAccountNo={user.bankAccountNo}
+            initialBankAccountHolder={user.bankAccountHolder}
+            initialQrHref={user.duitNowQrUrl ? duitNowQrFileHref(user.id) : null}
+          />
+        </div>
+      )}
 
     </div>
   );

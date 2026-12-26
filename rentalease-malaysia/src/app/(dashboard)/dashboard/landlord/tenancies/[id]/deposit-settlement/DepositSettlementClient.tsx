@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  canLandlordReviseDeduction,
   canLandlordWithdrawDeduction,
   getLifecycleCompletionState,
   type DeductionEvidencePhoto,
@@ -27,6 +28,7 @@ interface Refund {
   refundAmount: number;
   paidAt: string | null;
   paidProofUrl: string | null;
+  paidProofIsPdf?: boolean;
   deductions: Deduction[];
 }
 
@@ -66,8 +68,6 @@ const DEDUCTION_STYLE: Record<DeductionStatus, string> = {
   WITHDRAWN: 'text-white/30 line-through',
 };
 
-// API responses carry Prisma Decimal values, which JSON-serialise as strings.
-// Coerce them so totals are added as numbers, not concatenated as text.
 type RawDeduction = Omit<Deduction, 'amount'> & { amount: number | string };
 type RawRefund = Omit<Refund, 'originalAmount' | 'refundAmount' | 'deductions'> & {
   originalAmount: number | string;
@@ -84,7 +84,7 @@ function toRefund(raw: RawRefund, previous?: Refund | null): Refund {
     ...raw,
     originalAmount: Number(raw.originalAmount),
     refundAmount: Number(raw.refundAmount),
-    // Keep evidence photos resolved by the server page when the API omits them.
+    paidProofIsPdf: raw.paidProofIsPdf ?? previous?.paidProofIsPdf,
     deductions: (raw.deductions ?? []).map((d) => ({
       ...toDeduction(d),
       evidencePhotos:
@@ -109,31 +109,29 @@ export default function DepositSettlementClient({
   const [refund, setRefund] = useState<Refund | null>(initialRefund);
   const [loading, setLoading] = useState(false);
 
-  // Pick up fresh server data after router.refresh().
   useEffect(() => {
     setRefund(initialRefund);
   }, [initialRefund]);
 
-  // Deductions drafted before the settlement is submitted. Submitting with at
-  // least one deduction creates a PROPOSED refund for the tenant to review;
-  // submitting none refunds the full deposit (status AGREED).
   const [draftDeductions, setDraftDeductions] = useState<DraftDeduction[]>([]);
   const [error, setError] = useState<string | null>(null);
 
-  // New deduction form
   const [newReason, setNewReason] = useState('');
   const [newAmount, setNewAmount] = useState('');
   const [selectedPhotos, setSelectedPhotos] = useState<string[]>([]);
   const [addingDeduction, setAddingDeduction] = useState(false);
 
-  // Mark-paid proof upload
+  const [busyDeductionId, setBusyDeductionId] = useState<string | null>(null);
+  const [revisingId, setRevisingId] = useState<string | null>(null);
+  const [reviseReason, setReviseReason] = useState('');
+  const [reviseAmount, setReviseAmount] = useState('');
+
   const proofFileRef = useRef<HTMLInputElement>(null);
   const [uploadingProof, setUploadingProof] = useState(false);
 
   const formatRM = (n: number) =>
     `RM ${n.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
 
-  // Create the refund record together with any drafted deductions
   const createRefund = async () => {
     setLoading(true);
     setError(null);
@@ -143,8 +141,12 @@ export default function DepositSettlementClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deductions: draftDeductions }),
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? 'Failed to start settlement');
+      const data = (await res.json().catch(() => null)) as
+        | { refund?: RawRefund; error?: string }
+        | null;
+      if (!res.ok || !data?.refund) {
+        throw new Error(data?.error ?? 'Failed to start settlement');
+      }
       setRefund(toRefund(data.refund));
       setDraftDeductions([]);
       router.refresh();
@@ -171,7 +173,6 @@ export default function DepositSettlementClient({
     setSelectedPhotos([]);
   };
 
-  // Add a deduction
   const addDeduction = async () => {
     if (!refund || !newReason.trim() || !newAmount) return;
     setAddingDeduction(true);
@@ -186,11 +187,14 @@ export default function DepositSettlementClient({
           photoIds: selectedPhotos,
         }),
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? 'Failed');
+      const data = (await res.json().catch(() => null)) as
+        | { deduction?: RawDeduction; error?: string }
+        | null;
+      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? 'Failed');
+      const createdDeduction = toDeduction(data.deduction);
       setRefund((prev) => {
         if (!prev) return prev;
-        const deductions = [...prev.deductions, toDeduction(data.deduction)];
+        const deductions = [...prev.deductions, createdDeduction];
         const newTotal = deductions
           .filter((d) => d.status !== 'WITHDRAWN')
           .reduce((sum, d) => sum + d.amount, 0);
@@ -211,9 +215,9 @@ export default function DepositSettlementClient({
     }
   };
 
-  // Withdraw a deduction
   const withdrawDeduction = async (deductionId: string) => {
     if (!refund) return;
+    setBusyDeductionId(deductionId);
     setError(null);
     try {
       const res = await fetch(`/api/deposit-refund/${refund.id}/deductions/${deductionId}`, {
@@ -221,12 +225,14 @@ export default function DepositSettlementClient({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'WITHDRAW' }),
       });
-      const data = await res.json().catch(() => null);
+      const data = (await res.json().catch(() => null)) as
+        | { refund?: { refundAmount?: number | string; status?: RefundStatus }; error?: string }
+        | null;
       if (!res.ok) throw new Error(data?.error ?? 'Failed');
       setRefund((prev) => {
         if (!prev) return prev;
         const updated = prev.deductions.map((d) =>
-          d.id === deductionId ? { ...d, status: 'WITHDRAWN' as DeductionStatus } : d
+          d.id === deductionId ? { ...d, status: 'WITHDRAWN' as DeductionStatus } : d,
         );
         const newTotal = updated
           .filter((d) => d.status !== 'WITHDRAWN')
@@ -234,36 +240,112 @@ export default function DepositSettlementClient({
         return {
           ...prev,
           deductions: updated,
-          refundAmount: data.refund?.refundAmount !== undefined
-            ? Number(data.refund.refundAmount)
-            : Math.max(0, prev.originalAmount - newTotal),
-          status: data.refund?.status ?? prev.status,
+          refundAmount:
+            data?.refund?.refundAmount !== undefined
+              ? Number(data.refund.refundAmount)
+              : Math.max(0, prev.originalAmount - newTotal),
+          status: data?.refund?.status ?? prev.status,
         };
       });
+      if (revisingId === deductionId) setRevisingId(null);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setBusyDeductionId(null);
     }
   };
 
-  // Upload paid proof
-  const handleProofUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!refund || !e.target.files?.[0]) return;
-    const file = e.target.files[0];
+  const startRevise = (d: Deduction) => {
+    setRevisingId(d.id);
+    setReviseReason(d.reason);
+    setReviseAmount(String(d.amount));
+    setError(null);
+  };
+
+  const submitRevise = async (deductionId: string) => {
+    if (!refund) return;
+    const amount = parseFloat(reviseAmount);
+    const trimmedReason = reviseReason.trim();
+    if (!(amount > 0) || trimmedReason.length < 5) {
+      setError('Revised deduction needs a reason (at least 5 characters) and an amount above zero.');
+      return;
+    }
+
+    setBusyDeductionId(deductionId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/deposit-refund/${refund.id}/deductions/${deductionId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REVISE',
+          amount,
+          reason: trimmedReason,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as
+        | {
+            deduction?: RawDeduction;
+            refund?: { refundAmount?: number | string; status?: RefundStatus };
+            error?: string;
+          }
+        | null;
+      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? 'Failed to revise deduction');
+      const updatedDeduction = toDeduction(data.deduction);
+      setRefund((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          deductions: prev.deductions.map((d) =>
+            d.id === deductionId
+              ? { ...updatedDeduction, evidencePhotos: d.evidencePhotos }
+              : d,
+          ),
+          status: data.refund?.status ?? prev.status,
+          refundAmount:
+            data.refund?.refundAmount !== undefined
+              ? Number(data.refund.refundAmount)
+              : prev.refundAmount,
+        };
+      });
+      setRevisingId(null);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Error');
+    } finally {
+      setBusyDeductionId(null);
+    }
+  };
+
+  const markPaidRequest = async (file?: File) => {
+    if (!refund) return;
     setUploadingProof(true);
     setError(null);
     try {
       const formData = new FormData();
-      formData.append('file', file);
+      if (file) formData.append('file', file);
       const res = await fetch(`/api/deposit-refund/${refund.id}/mark-paid`, {
         method: 'POST',
         body: formData,
       });
+      const data = (await res.json().catch(() => null)) as
+        | { paidProofUrl?: string | null; paidProofIsPdf?: boolean; error?: string }
+        | null;
       if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error ?? 'Upload failed');
+        throw new Error(data?.error ?? 'Failed to mark settlement complete');
       }
-      setRefund((prev) => prev ? { ...prev, status: 'PAID', paidAt: new Date().toISOString() } : prev);
+      setRefund((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'PAID',
+              paidAt: new Date().toISOString(),
+              paidProofUrl: data?.paidProofUrl ?? prev.paidProofUrl,
+              paidProofIsPdf: data?.paidProofIsPdf ?? prev.paidProofIsPdf,
+            }
+          : prev,
+      );
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error');
@@ -273,8 +355,12 @@ export default function DepositSettlementClient({
     }
   };
 
-  // Reason/amount inputs plus optional move-out photo evidence. Shared by the
-  // draft form (before submitting) and the live form (while under review).
+  const handleProofUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    void markPaidRequest(file);
+  };
+
   const renderDeductionFields = (onAdd: () => void, busy: boolean, addLabel: string) => (
     <div className="space-y-3">
       <input
@@ -295,6 +381,7 @@ export default function DepositSettlementClient({
           className="flex-1 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors"
         />
         <button
+          type="button"
           onClick={onAdd}
           disabled={busy || !newReason.trim() || !newAmount}
           className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] font-semibold px-4 py-2 rounded-lg text-sm"
@@ -303,7 +390,6 @@ export default function DepositSettlementClient({
         </button>
       </div>
 
-      {/* Move-out photo references */}
       {moveOutPhotos.length > 0 && (
         <div>
           <p className="text-xs text-white/40 mb-1.5">Attach move-out photos as evidence (optional)</p>
@@ -316,7 +402,7 @@ export default function DepositSettlementClient({
                   checked={selectedPhotos.includes(photo.id)}
                   onChange={(e) =>
                     setSelectedPhotos((prev) =>
-                      e.target.checked ? [...prev, photo.id] : prev.filter((id) => id !== photo.id)
+                      e.target.checked ? [...prev, photo.id] : prev.filter((id) => id !== photo.id),
                     )
                   }
                 />
@@ -363,6 +449,7 @@ export default function DepositSettlementClient({
                   <div className="flex shrink-0 items-center gap-3">
                     <span className="text-sm font-semibold text-white">{formatRM(d.amount)}</span>
                     <button
+                      type="button"
                       onClick={() => setDraftDeductions((prev) => prev.filter((_, j) => j !== i))}
                       className="text-xs text-[#f87171]/60 hover:text-[#f87171]"
                     >
@@ -387,7 +474,8 @@ export default function DepositSettlementClient({
 
           <div className="mt-6 flex justify-end">
             <button
-              onClick={createRefund}
+              type="button"
+              onClick={() => { void createRefund(); }}
               disabled={loading}
               className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] font-semibold px-6 py-2.5 rounded-lg text-sm"
             >
@@ -407,6 +495,7 @@ export default function DepositSettlementClient({
   const canAddDeductions = ['PROPOSED', 'IN_REVIEW'].includes(refund.status);
   const canWithdrawDeductions = ['PROPOSED', 'IN_REVIEW', 'DISPUTED'].includes(refund.status);
   const canMarkPaid = refund.status === 'AGREED';
+  const isZeroRefund = refund.refundAmount === 0;
   const lifecycleCompletion = getLifecycleCompletionState(refund.status);
 
   return (
@@ -452,60 +541,119 @@ export default function DepositSettlementClient({
 
         {refund.deductions.length > 0 && (
           <div className="space-y-3 mb-4">
-            {refund.deductions.map((d) => (
-              <div key={d.id} className="flex items-start justify-between gap-4 py-2 border-b border-white/[0.06] last:border-0">
-                <div className="flex-1 min-w-0">
-                  <p className={`text-sm font-medium ${d.status === 'WITHDRAWN' ? 'text-white/30 line-through' : 'text-white'}`}>
-                    {d.reason}
-                  </p>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className={`text-xs font-medium ${DEDUCTION_STYLE[d.status]}`}>
-                      {d.status === 'PROPOSED' ? 'Pending response' :
-                       d.status === 'ACCEPTED' ? 'Accepted' :
-                       d.status === 'DISPUTED' ? 'Disputed' : 'Withdrawn'}
-                    </span>
-                    {d.tenantDisputeNote && (
-                      <span className="text-xs text-[#f87171] truncate max-w-[200px]" title={d.tenantDisputeNote}>
-                        — &quot;{d.tenantDisputeNote}&quot;
-                      </span>
-                    )}
-                  </div>
-                  {d.evidencePhotos && d.evidencePhotos.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {d.evidencePhotos.map((photo) => (
-                        <a
-                          key={photo.id}
-                          href={photo.imageUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={photo.area}
+            {refund.deductions.map((d) => {
+              const isBusy = busyDeductionId === d.id;
+              const isRevising = revisingId === d.id;
+
+              return (
+                <div key={d.id} className="py-2 border-b border-white/[0.06] last:border-0">
+                  {isRevising ? (
+                    <div className="space-y-2.5 bg-white/[0.03] border border-[rgba(196,154,60,0.2)] rounded-lg p-3">
+                      <p className="text-xs font-semibold text-[#C49A3C]">Revise deduction (re-sends to tenant for review)</p>
+                      <input
+                        type="text"
+                        value={reviseReason}
+                        onChange={(e) => setReviseReason(e.target.value)}
+                        placeholder="Deduction reason (min 5 characters)"
+                        className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-white/25 focus:border-[#C49A3C] focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          value={reviseAmount}
+                          onChange={(e) => setReviseAmount(e.target.value)}
+                          placeholder="Amount (RM)"
+                          min="0.01"
+                          step="0.01"
+                          className="w-36 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-[#C49A3C] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => { void submitRevise(d.id); }}
+                          disabled={isBusy}
+                          className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-3 py-2 text-xs font-semibold text-[#1C2740] disabled:opacity-50"
                         >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={photo.imageUrl}
-                            alt={`Evidence photo for ${photo.area}`}
-                            className="h-12 w-12 rounded-md border border-[rgba(196,154,60,0.2)] object-cover"
-                          />
-                        </a>
-                      ))}
+                          {isBusy ? 'Saving…' : 'Save Revision'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRevisingId(null)}
+                          disabled={isBusy}
+                          className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white/60 hover:bg-white/5 disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex-1 min-w-0">
+                        <p className={`text-sm font-medium ${d.status === 'WITHDRAWN' ? 'text-white/30 line-through' : 'text-white'}`}>
+                          {d.reason}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                          <span className={`text-xs font-medium ${DEDUCTION_STYLE[d.status]}`}>
+                            {d.status === 'PROPOSED' ? 'Pending response' :
+                             d.status === 'ACCEPTED' ? 'Accepted' :
+                             d.status === 'DISPUTED' ? 'Disputed' : 'Withdrawn'}
+                          </span>
+                          {d.tenantDisputeNote && (
+                            <span className="text-xs text-[#f87171]" title={d.tenantDisputeNote}>
+                              — &quot;{d.tenantDisputeNote}&quot;
+                            </span>
+                          )}
+                        </div>
+                        {d.evidencePhotos && d.evidencePhotos.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {d.evidencePhotos.map((photo) => (
+                              <a
+                                key={photo.id}
+                                href={photo.imageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={photo.area}
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={photo.imageUrl}
+                                  alt={`Evidence photo for ${photo.area}`}
+                                  className="h-12 w-12 rounded-md border border-[rgba(196,154,60,0.2)] object-cover"
+                                />
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 flex-shrink-0">
+                        <span className={`text-sm font-semibold ${d.status === 'WITHDRAWN' ? 'text-white/30' : 'text-white'}`}>
+                          {formatRM(d.amount)}
+                        </span>
+                        {canLandlordReviseDeduction(d.status) && canWithdrawDeductions && (
+                          <button
+                            type="button"
+                            onClick={() => startRevise(d)}
+                            disabled={isBusy}
+                            className="text-xs text-[#C49A3C] hover:text-[#E8B84B] disabled:opacity-50"
+                          >
+                            Revise
+                          </button>
+                        )}
+                        {canLandlordWithdrawDeduction(d.status) && canWithdrawDeductions && (
+                          <button
+                            type="button"
+                            onClick={() => { void withdrawDeduction(d.id); }}
+                            disabled={isBusy}
+                            className="text-xs text-[#f87171]/60 hover:text-[#f87171] disabled:opacity-50"
+                          >
+                            {isBusy ? '…' : 'Withdraw'}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-3 flex-shrink-0">
-                  <span className={`text-sm font-semibold ${d.status === 'WITHDRAWN' ? 'text-white/30' : 'text-white'}`}>
-                    {formatRM(d.amount)}
-                  </span>
-                  {canLandlordWithdrawDeduction(d.status) && canWithdrawDeductions && (
-                    <button
-                      onClick={() => withdrawDeduction(d.id)}
-                      className="text-xs text-[#f87171]/60 hover:text-[#f87171]"
-                    >
-                      Withdraw
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
 
             {activeDeductions.length > 0 && (
               <div className="flex justify-between pt-2 text-sm">
@@ -518,11 +666,10 @@ export default function DepositSettlementClient({
           </div>
         )}
 
-        {/* Add deduction form */}
         {canAddDeductions && (
           <div className="border-t border-[rgba(196,154,60,0.1)] pt-4">
             <p className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">Add Deduction</p>
-            {renderDeductionFields(addDeduction, addingDeduction, '+ Add')}
+            {renderDeductionFields(() => { void addDeduction(); }, addingDeduction, '+ Add')}
           </div>
         )}
       </div>
@@ -530,48 +677,90 @@ export default function DepositSettlementClient({
       {/* Mark as paid */}
       {canMarkPaid && (
         <div className="bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] rounded-xl p-5">
-          <p className="font-semibold text-[#4ade80] text-sm mb-1">All parties agreed — ready to pay</p>
-          <p className="text-[#4ade80] text-xs mb-4">
-            Refund {formatRM(refund.refundAmount)} to {tenantName} and upload proof of transfer.
-          </p>
-          <input
-            ref={proofFileRef}
-            type="file"
-            accept="image/*,application/pdf"
-            onChange={handleProofUpload}
-            className="hidden"
-            id="proof-upload"
-          />
-          <label
-            htmlFor="proof-upload"
-            className={`inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-lg cursor-pointer transition-colors ${
-              uploadingProof
-                ? 'bg-white/10 text-white/40 cursor-not-allowed'
-                : 'bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] hover:opacity-90'
-            }`}
-          >
-            {uploadingProof ? 'Uploading…' : 'Upload Payment Proof & Mark Paid'}
-          </label>
+          <p className="font-semibold text-[#4ade80] text-sm mb-1">All parties agreed — ready to complete</p>
+          {isZeroRefund ? (
+            <>
+              <p className="text-[#4ade80] text-xs mb-4">
+                Agreed deductions cover the full deposit (refund due: RM 0.00). No transfer slip is required.
+              </p>
+              <button
+                type="button"
+                onClick={() => { void markPaidRequest(); }}
+                disabled={uploadingProof}
+                className="inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-lg bg-[rgba(74,222,128,0.15)] border border-[rgba(74,222,128,0.3)] text-[#4ade80] hover:opacity-90 disabled:opacity-50"
+              >
+                {uploadingProof ? 'Completing…' : 'Confirm RM 0.00 Settlement Complete'}
+              </button>
+            </>
+          ) : (
+            <>
+              <p className="text-[#4ade80] text-xs mb-4">
+                Refund {formatRM(refund.refundAmount)} to {tenantName} and upload proof of transfer.
+              </p>
+              <input
+                ref={proofFileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                onChange={handleProofUpload}
+                disabled={uploadingProof}
+                className="hidden"
+                id="proof-upload"
+              />
+              <label
+                htmlFor="proof-upload"
+                className={`inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-lg transition-colors ${
+                  uploadingProof
+                    ? 'bg-white/10 text-white/40 cursor-not-allowed pointer-events-none'
+                    : 'bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] hover:opacity-90 cursor-pointer'
+                }`}
+              >
+                {uploadingProof ? 'Uploading…' : 'Upload Payment Proof & Mark Paid'}
+              </label>
+            </>
+          )}
         </div>
       )}
 
       {/* Paid state */}
       {refund.status === 'PAID' && (
-        <div className="bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] rounded-xl p-5 flex items-center gap-3">
-          <svg className="w-6 h-6 text-[#4ade80] shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <div className="bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] rounded-xl p-5 flex items-start gap-3">
+          <svg className="w-6 h-6 text-[#4ade80] shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
           </svg>
-          <div>
-            <p className="font-semibold text-[#4ade80] text-sm">Deposit refund paid</p>
-            {refund.paidAt && (
-              <p className="text-[#4ade80] text-xs mt-0.5">
-                Paid on {new Date(refund.paidAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' })}
-              </p>
-            )}
+          <div className="space-y-2">
+            <div>
+              <p className="font-semibold text-[#4ade80] text-sm">Deposit refund paid</p>
+              {refund.paidAt && (
+                <p className="text-[#4ade80] text-xs mt-0.5">
+                  Paid on {new Date(refund.paidAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' })}
+                </p>
+              )}
+            </div>
             {refund.paidProofUrl && (
-              <a href={refund.paidProofUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[#C49A3C] hover:underline">
-                View proof ↗
-              </a>
+              <div className="flex items-center gap-3">
+                <a
+                  href={refund.paidProofUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block w-16 h-16 rounded-lg overflow-hidden border border-[rgba(74,222,128,0.3)] hover:opacity-85 transition-opacity"
+                >
+                  {refund.paidProofIsPdf ? (
+                    <span className="flex h-full w-full items-center justify-center bg-white/[0.04] text-[10px] font-semibold text-[#C49A3C]">
+                      PDF
+                    </span>
+                  ) : (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={refund.paidProofUrl}
+                      alt="Refund transfer proof"
+                      className="h-full w-full object-cover"
+                    />
+                  )}
+                </a>
+                <a href={refund.paidProofUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[#C49A3C] hover:underline">
+                  View proof ↗
+                </a>
+              </div>
             )}
           </div>
         </div>
@@ -582,7 +771,7 @@ export default function DepositSettlementClient({
         <div className="bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-xl p-5">
           <p className="font-semibold text-[#f87171] text-sm">Dispute unresolved</p>
           <p className="text-[#f87171] text-xs mt-1 leading-relaxed">
-            One or more deductions are disputed. Consider withdrawing the disputed deductions to reach agreement, or proceed to external mediation.
+            One or more deductions are disputed. You can revise the amount or reason for tenant re-review, withdraw the disputed deductions to reach agreement, or proceed to external mediation.
           </p>
         </div>
       )}

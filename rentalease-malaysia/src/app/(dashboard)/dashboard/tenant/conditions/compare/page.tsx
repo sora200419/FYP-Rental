@@ -25,21 +25,45 @@ export default async function TenantCompareConditionsPage({
 
   const [moveInReport, moveOutReport] = await Promise.all([
     prisma.conditionReport.findFirst({
-      where: { tenancyId: tenancy.id, type: 'MOVE_IN' },
+      where: {
+        tenancyId: tenancy.id,
+        type: 'MOVE_IN',
+        OR: [{ status: { not: 'DRAFT' } }, { createdById: session.user.id }],
+      },
+      orderBy: { createdAt: 'desc' },
       include: {
         createdBy: { select: { name: true } },
         photos: {
-          select: { id: true, room: true, imageUrl: true, caption: true },
+          select: {
+            id: true,
+            room: true,
+            imageUrl: true,
+            caption: true,
+            capturedAt: true,
+            cameraModel: true,
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
     }),
     prisma.conditionReport.findFirst({
-      where: { tenancyId: tenancy.id, type: 'MOVE_OUT' },
+      where: {
+        tenancyId: tenancy.id,
+        type: 'MOVE_OUT',
+        OR: [{ status: { not: 'DRAFT' } }, { createdById: session.user.id }],
+      },
+      orderBy: { createdAt: 'desc' },
       include: {
         createdBy: { select: { name: true } },
         photos: {
-          select: { id: true, room: true, imageUrl: true, caption: true },
+          select: {
+            id: true,
+            room: true,
+            imageUrl: true,
+            caption: true,
+            capturedAt: true,
+            cameraModel: true,
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -54,9 +78,22 @@ export default async function TenantCompareConditionsPage({
     )
   }
 
-  const comparison = groupPhotosForComparison(moveInReport.photos, moveOutReport.photos)
+  const comparison = groupPhotosForComparison(
+    moveInReport.photos.map((p) => ({
+      ...p,
+      capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
+    })),
+    moveOutReport.photos.map((p) => ({
+      ...p,
+      capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
+    })),
+  )
   const backHref = `/dashboard/tenant/conditions?tenancyId=${encodeURIComponent(tenancy.id)}`
   const propertyLabel = `${tenancy.room.property.address}, ${tenancy.room.property.city}`
+  const tenantDisplayName =
+    tenancy.leasePartyType === 'CORPORATE' && tenancy.companyName
+      ? tenancy.companyName
+      : (session.user.name ?? 'Tenant')
 
   return (
     <div>
@@ -74,17 +111,23 @@ export default async function TenantCompareConditionsPage({
           createdByName: moveInReport.createdBy.name ?? 'Unknown',
           status: moveInReport.status,
           photoCount: moveInReport.photos.length,
+          electricityMeterKwh: moveInReport.electricityMeterKwh !== null ? Number(moveInReport.electricityMeterKwh) : null,
+          waterMeterM3: moveInReport.waterMeterM3 !== null ? Number(moveInReport.waterMeterM3) : null,
+          meterNotes: moveInReport.meterNotes,
         }}
         moveOutReport={{
           createdAt: moveOutReport.createdAt.toISOString(),
           createdByName: moveOutReport.createdBy.name ?? 'Unknown',
           status: moveOutReport.status,
           photoCount: moveOutReport.photos.length,
+          electricityMeterKwh: moveOutReport.electricityMeterKwh !== null ? Number(moveOutReport.electricityMeterKwh) : null,
+          waterMeterM3: moveOutReport.waterMeterM3 !== null ? Number(moveOutReport.waterMeterM3) : null,
+          meterNotes: moveOutReport.meterNotes,
         }}
         comparison={comparison}
         backHref={backHref}
         propertyLabel={propertyLabel}
-        tenantName={session.user.name ?? 'Tenant'}
+        tenantName={tenantDisplayName}
       />
     </div>
   )

@@ -8,6 +8,8 @@ import {
 } from '@/lib/ai';
 import { agreementAnalysisLimit, enforceLimit } from '@/lib/ratelimit';
 
+export const maxDuration = 60;
+
 export async function POST(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },

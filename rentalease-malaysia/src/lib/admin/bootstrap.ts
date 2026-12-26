@@ -3,8 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { PASSWORD_MIN_LENGTH } from '@/lib/passwordPolicy';
 
 // Creates the platform admin account from ADMIN_EMAIL / ADMIN_PASSWORD /
-// ADMIN_NAME. Run by scripts/bootstrap-admin.ts during `npm run build` (and on
-// demand with `npm run admin:bootstrap`) — never on page requests.
+// ADMIN_NAME. Run by scripts/bootstrap-admin.ts via `npm run deploy:migrate`
+// (or on demand with `npm run admin:bootstrap`) — never on page requests.
 //
 // It only ever CREATES the account. If a non-admin account already uses
 // ADMIN_EMAIL it is left alone: promoting it would hand admin rights to

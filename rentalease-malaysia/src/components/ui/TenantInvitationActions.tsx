@@ -22,10 +22,13 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action }),
       });
-      const data = await res.json();
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
       if (!res.ok) {
-        setError(data.error || 'Something went wrong.');
+        setError(data?.error || 'Something went wrong.');
         return;
+      }
+      if (action === 'DECLINE') {
+        router.replace('/dashboard/tenant/tenancy');
       }
       router.refresh();
     } catch {
@@ -50,12 +53,14 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
           </p>
           <div className="flex flex-col sm:flex-row gap-3">
             <button
+              type="button"
               onClick={() => setConfirming('ACCEPT')}
               className="flex-1 bg-green-600 hover:bg-green-700 text-white font-semibold py-3 rounded-lg transition-colors text-sm"
             >
               Accept Invitation
             </button>
             <button
+              type="button"
               onClick={() => setConfirming('DECLINE')}
               className="flex-1 border border-[rgba(248,113,113,0.25)] text-[#f87171] hover:bg-[rgba(248,113,113,0.08)] font-semibold py-3 rounded-lg transition-colors text-sm"
             >
@@ -79,6 +84,7 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
           {error && <p className="text-[#f87171] text-sm mb-3">{error}</p>}
           <div className="flex gap-3">
             <button
+              type="button"
               onClick={() => { setConfirming(null); setError(null); }}
               disabled={isLoading}
               className="flex-1 border border-white/10 text-white/60 hover:bg-white/5 font-semibold py-3 rounded-lg transition-colors text-sm"
@@ -86,7 +92,8 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
               Back
             </button>
             <button
-              onClick={() => respond('ACCEPT')}
+              type="button"
+              onClick={() => { void respond('ACCEPT'); }}
               disabled={isLoading}
               className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-semibold py-3 rounded-lg transition-colors text-sm"
             >
@@ -110,6 +117,7 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
           {error && <p className="text-[#f87171] text-sm mb-3">{error}</p>}
           <div className="flex gap-3">
             <button
+              type="button"
               onClick={() => { setConfirming(null); setError(null); }}
               disabled={isLoading}
               className="flex-1 border border-white/10 text-white/60 hover:bg-white/5 font-semibold py-3 rounded-lg transition-colors text-sm"
@@ -117,7 +125,8 @@ export default function TenantInvitationActions({ tenancyId }: Props) {
               Back
             </button>
             <button
-              onClick={() => respond('DECLINE')}
+              type="button"
+              onClick={() => { void respond('DECLINE'); }}
               disabled={isLoading}
               className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-semibold py-3 rounded-lg transition-colors text-sm"
             >

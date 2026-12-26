@@ -15,7 +15,13 @@ import PropertyCover from '@/components/ui/PropertyCover';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import { getPropertyCover, getTenancyStepLabels, getTenancyStep } from '@/lib/uiRedesign';
 import { getDepositSettlementEntry } from '@/lib/depositSettlementWorkflow';
-import { getUnstartedTenancyCancellationBlocker } from '@/lib/tenancyLifecycle';
+import {
+  getRentPaymentStatusForTenancyLifecycle,
+  getUnstartedTenancyCancellationBlocker,
+} from '@/lib/tenancyLifecycle';
+import { canReviewConditionReport } from '@/lib/conditionReportWorkflow';
+import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
+import { depositProofFileHref, isPdfAssetUrl } from '@/lib/privateFiles';
 import CancelTenancyButton from '@/components/ui/CancelTenancyButton';
 import { toLanguage } from '@/lib/i18n';
 
@@ -34,13 +40,14 @@ const AGREEMENT_PILL: Record<string, string> = {
   FINALIZED:       `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
   PENDING_SIGNATURE_PROOF: `${PILL_BASE} bg-[rgba(196,154,60,0.06)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset`,
   SIGNED:          `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
-  NEGOTIATING:     `${PILL_BASE} bg-purple-50 text-purple-700 ring-1 ring-purple-200 ring-inset`,
+  NEGOTIATING:     `${PILL_BASE} bg-[rgba(251,191,36,0.1)] text-[#E8B84B] ring-1 ring-[rgba(251,191,36,0.3)] ring-inset`,
 };
 
 const PAYMENT_PILL = {
   PAID:         `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
   UNDER_REVIEW: `${PILL_BASE} bg-[rgba(196,154,60,0.06)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset`,
   PENDING:      `${PILL_BASE} bg-white/5 text-white/50 ring-1 ring-white/10 ring-inset`,
+  WAIVED:       `${PILL_BASE} bg-white/5 text-white/40 ring-1 ring-white/10 ring-inset`,
   OVERDUE:      `${PILL_BASE} bg-[rgba(248,113,113,0.08)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.25)] ring-inset`,
 };
 
@@ -105,7 +112,16 @@ export default async function TenancyDetailPage({
         },
       },
       rentPayments: { orderBy: { dueDate: 'asc' } },
-      conditionReports: { select: { id: true, type: true, acknowledgedAt: true } },
+      conditionReports: {
+        select: {
+          id: true,
+          type: true,
+          status: true,
+          createdById: true,
+          reviewedById: true,
+          acknowledgedAt: true,
+        },
+      },
       agreementPreferences: { select: { isComplete: true, completedSteps: true } },
       depositRefund: { select: { id: true, status: true, refundAmount: true } },
       depositProofs: {
@@ -146,10 +162,22 @@ export default async function TenancyDetailPage({
   }
   const latestSignatureProof = tenancy.agreement?.signatureProofs[0] ?? null;
   const isCorporate = tenancy.leasePartyType === 'CORPORATE';
-  const canManageCorporateRoster = true;
+  const ended = tenancy.status === 'EXPIRED' || tenancy.status === 'TERMINATED';
+  const canManageCorporateRoster = !ended;
+  const depositAmountNumber = Number(tenancy.depositAmount);
 
-  const totalReports = tenancy.conditionReports.length;
-  const pendingAckReports = tenancy.conditionReports.filter((r) => !r.acknowledgedAt).length;
+  const visibleConditionReports = tenancy.conditionReports.filter(
+    (r) => !(r.status === 'DRAFT' && r.createdById !== session.user.id),
+  );
+  const totalReports = visibleConditionReports.length;
+  const pendingAckReports = visibleConditionReports.filter((r) =>
+    canReviewConditionReport({
+      status: r.status,
+      createdById: r.createdById,
+      reviewedById: r.reviewedById,
+      currentUserId: session.user.id,
+    }),
+  ).length;
   const now = new Date();
 
   const daysUntilEnd = Math.ceil(
@@ -162,26 +190,38 @@ export default async function TenancyDetailPage({
     ? getUnstartedTenancyCancellationBlocker({
         tenancyStatus: tenancy.status,
         depositStatus: tenancy.depositStatus,
+        depositAmount: tenancy.depositAmount,
         agreementStatus: tenancy.agreement?.status,
       })
     : null;
   const openRenewal = tenancy.renewalBy[0] ?? null;
 
-  const hasMoveOutReport = tenancy.conditionReports.some((r) => r.type === 'MOVE_OUT');
-  const acknowledgedMoveOut = tenancy.conditionReports.find(
+  const hasMoveOutReport = visibleConditionReports.some((r) => r.type === 'MOVE_OUT');
+  const acknowledgedMoveOut = visibleConditionReports.find(
     (r) => r.type === 'MOVE_OUT' && r.acknowledgedAt,
   );
   const depositSettlementEntry = getDepositSettlementEntry({
     role: 'LANDLORD',
     acknowledgedMoveOut: Boolean(acknowledgedMoveOut),
     depositRefundStatus: tenancy.depositRefund?.status ?? null,
+    depositAmount: tenancy.depositAmount,
+    tenancyStatus: tenancy.status,
   });
 
-  const isOverdue = (dueDate: Date, status: string) =>
-    status === 'PENDING' && new Date(dueDate) < now;
+  const depositProofsWithProxy = tenancy.depositProofs.map((proof) => ({
+    id: proof.id,
+    imageUrl: depositProofFileHref(proof.id),
+    isPdf: isPdfAssetUrl(proof.imageUrl),
+    createdAt: proof.createdAt,
+  }));
 
   const cover = getPropertyCover(tenancy.room.property.photos ?? []);
-  const activeStep = getTenancyStep(tenancy.status, tenancy.agreement?.status, tenancy.depositStatus);
+  const activeStep = getTenancyStep(
+    tenancy.status,
+    tenancy.agreement?.status,
+    tenancy.depositStatus,
+    tenancy.depositAmount,
+  );
   const statusInfo = STATUS_HEADLINE[tenancy.status] ?? { headline: tenancy.status, description: '' };
 
   return (
@@ -202,7 +242,7 @@ export default async function TenancyDetailPage({
       <PageHeader
         eyebrow="Tenancy detail"
         title={tenancy.room.property.address}
-        description={`Room ${tenancy.room.label} · ${tenancy.tenant.name}`}
+        description={`Room ${tenancy.room.label} · ${isCorporate && tenancy.companyName ? tenancy.companyName : tenancy.tenant.name}`}
       />
 
       {/* 5-step progress timeline */}
@@ -301,7 +341,7 @@ export default async function TenancyDetailPage({
               Payments
             </Link>
             <Link
-              href="/dashboard/landlord/messages"
+              href={`/dashboard/landlord/messages?tenancyId=${encodeURIComponent(tenancy.id)}`}
               className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
             >
               <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -332,11 +372,13 @@ export default async function TenancyDetailPage({
             hasMoveOutReport={hasMoveOutReport}
             acknowledgedMoveOut={!!acknowledgedMoveOut}
             depositRefundStatus={tenancy.depositRefund?.status ?? null}
+            tenancyStatus={tenancy.status}
+            depositAmount={depositAmountNumber}
           />
         )}
 
         {/* EXPIRED/TERMINATED — next steps */}
-        {(tenancy.status === 'EXPIRED' || tenancy.status === 'TERMINATED') && (
+        {ended && (
           <div className="flex items-start gap-3 bg-white/[0.03] border border-[rgba(196,154,60,0.15)] rounded-lg px-4 py-3 text-sm text-white/70">
             <svg className="w-4 h-4 text-white/40 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
@@ -346,26 +388,34 @@ export default async function TenancyDetailPage({
               <p className="font-semibold mb-1">
                 {tenancy.status === 'TERMINATED' ? 'Tenancy Terminated' : 'Tenancy Expired'}
               </p>
-              {!hasMoveOutReport && (
+              {depositAmountNumber <= 0 ? (
                 <p className="text-white/50 text-xs">
-                  Create a Move-Out Condition Report to document the property state, then proceed to Deposit Settlement.
+                  No security deposit was collected for this tenancy (RM 0.00), so no deposit settlement is required.
                 </p>
-              )}
-              {hasMoveOutReport && !acknowledgedMoveOut && (
-                <p className="text-[#E8B84B] text-xs">Move-out report awaiting acknowledgement before deposit settlement can begin.</p>
-              )}
-              {depositSettlementEntry && (
-                <Link
-                  href={`/dashboard/landlord/tenancies/${id}/deposit-settlement`}
-                  className="text-sm font-medium text-[#C49A3C] hover:underline mt-1 block"
-                >
-                  {depositSettlementEntry.label}
-                </Link>
-              )}
-              {depositSettlementEntry?.description && (
-                <p className="text-white/40 text-xs mt-1">
-                  {depositSettlementEntry.description}
-                </p>
+              ) : (
+                <>
+                  {!hasMoveOutReport && (
+                    <p className="text-white/50 text-xs">
+                      Create a Move-Out Condition Report to document the property state, then proceed to Deposit Settlement.
+                    </p>
+                  )}
+                  {hasMoveOutReport && !acknowledgedMoveOut && (
+                    <p className="text-[#E8B84B] text-xs">Move-out report awaiting acknowledgement before deposit settlement can begin.</p>
+                  )}
+                  {depositSettlementEntry && (
+                    <Link
+                      href={`/dashboard/landlord/tenancies/${id}/deposit-settlement`}
+                      className="text-sm font-medium text-[#C49A3C] hover:underline mt-1 block"
+                    >
+                      {depositSettlementEntry.label}
+                    </Link>
+                  )}
+                  {depositSettlementEntry?.description && (
+                    <p className="text-white/40 text-xs mt-1">
+                      {depositSettlementEntry.description}
+                    </p>
+                  )}
+                </>
               )}
               {tenancy.status === 'EXPIRED' &&
                 (openRenewal ? (
@@ -457,12 +507,14 @@ export default async function TenancyDetailPage({
                     {tenancy.authorizedSignatoryName ?? tenancy.tenant.name}
                   </p>
                   <p className="text-xs text-white/50 mt-0.5">
-                    {tenancy.authorizedSignatoryRole ??
-                      'Role not specified'}
-                    {tenancy.authorizedSignatoryIC
-                      ? ` · ${tenancy.authorizedSignatoryIC}`
-                      : ''}
+                    {tenancy.authorizedSignatoryRole ?? 'Role not specified'}
+                    {tenancy.authorizedSignatoryIC ? ` · ${tenancy.authorizedSignatoryIC}` : ''}
                   </p>
+                  {tenancy.authorizedSignatoryUser?.email && (
+                    <p className="text-xs text-white/40 mt-0.5">
+                      {tenancy.authorizedSignatoryUser.email}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -476,9 +528,7 @@ export default async function TenancyDetailPage({
           <CoTenantManager
             tenancyId={id}
             initialCoTenants={tenancy.coTenants}
-            readonly={
-              tenancy.status === 'EXPIRED' || tenancy.status === 'TERMINATED'
-            }
+            readonly={ended}
           />
         )}
 
@@ -517,7 +567,7 @@ export default async function TenancyDetailPage({
               currentStartDate={tenancy.startDate.toISOString()}
               currentEndDate={tenancy.endDate.toISOString()}
               currentMonthlyRent={Number(tenancy.monthlyRent)}
-              currentDepositAmount={Number(tenancy.depositAmount)}
+              currentDepositAmount={depositAmountNumber}
               tenancyStatus={tenancy.status}
               leasePartyType={tenancy.leasePartyType}
               currentInvitationEmail={
@@ -536,8 +586,9 @@ export default async function TenancyDetailPage({
             <DepositVerificationCard
               tenancyId={tenancy.id}
               depositAmount={formatRM(tenancy.depositAmount)}
+              depositAmountNumber={depositAmountNumber}
               depositStatus={tenancy.depositStatus}
-              proofs={tenancy.depositProofs}
+              proofs={depositProofsWithProxy}
               rejectionReason={tenancy.depositRejectionReason}
             />
           </div>
@@ -552,7 +603,7 @@ export default async function TenancyDetailPage({
                 {totalReports} {totalReports === 1 ? 'report' : 'reports'} created
               </p>
               {pendingAckReports > 0 && (
-                <p className="text-[#E8B84B] text-xs mt-0.5">{pendingAckReports} pending acknowledgement</p>
+                <p className="text-[#E8B84B] text-xs mt-0.5">{pendingAckReports} awaiting your review</p>
               )}
               {totalReports === 0 && (
                 <p className="text-white/40 text-xs mt-0.5">Document property condition with photos grouped by room</p>
@@ -571,7 +622,7 @@ export default async function TenancyDetailPage({
           <LandlordAgreementSignatureProofReview
             agreementId={tenancy.agreement.id}
             proof={latestSignatureProof}
-            tenantName={tenancy.tenant.name}
+            tenantName={isCorporate && tenancy.companyName ? tenancy.companyName : tenancy.tenant.name}
           />
         )}
 
@@ -628,8 +679,20 @@ export default async function TenancyDetailPage({
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                     </svg>
                     <div>
-                      <p className="font-semibold">Agreement fully approved — Tenancy is active</p>
-                      <p className="text-[#4ade80] text-xs mt-0.5">The digital signature and signed hard-copy proof are both complete. The rent payment schedule has been generated.</p>
+                      <p className="font-semibold">
+                        {tenancy.status === 'ACTIVE'
+                          ? 'Agreement fully approved — Tenancy is active'
+                          : tenancy.status === 'PENDING'
+                            ? 'Agreement fully approved — Waiting for security deposit'
+                            : 'Agreement fully approved'}
+                      </p>
+                      <p className="text-[#4ade80] text-xs mt-0.5">
+                        {tenancy.status === 'ACTIVE'
+                          ? 'The digital signature and signed hard-copy proof are both complete. The rent payment schedule has been generated.'
+                          : tenancy.status === 'PENDING'
+                            ? 'The digital signature and signed hard-copy proof are complete. Approve the security deposit proof to activate this tenancy.'
+                            : 'This agreement remains archived as the signed record for this ended tenancy.'}
+                      </p>
                     </div>
                   </div>
                 )}
@@ -731,23 +794,45 @@ export default async function TenancyDetailPage({
             <h2 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-4">Rent Payment Schedule</h2>
             <div className="divide-y divide-[rgba(255,255,255,0.06)]">
               {tenancy.rentPayments.map((payment) => {
-                const overdue = isOverdue(payment.dueDate, payment.status);
-                const pillClass = payment.status === 'PAID'
+                const effectiveStatus = getRentPaymentStatusForTenancyLifecycle({
+                  paymentStatus: payment.status,
+                  dueDate: payment.dueDate,
+                  tenancyStatus: tenancy.status,
+                  terminatedAt: tenancy.terminatedAt,
+                });
+                const overdue =
+                  (effectiveStatus === 'PENDING' || effectiveStatus === 'LATE') &&
+                  isPaymentOverdueInMalaysia(payment.dueDate, 0, now);
+                const pillClass = effectiveStatus === 'PAID'
                   ? PAYMENT_PILL.PAID
+                  : effectiveStatus === 'WAIVED'
+                  ? PAYMENT_PILL.WAIVED
                   : overdue
                   ? PAYMENT_PILL.OVERDUE
-                  : payment.status === 'UNDER_REVIEW'
+                  : effectiveStatus === 'UNDER_REVIEW'
                   ? PAYMENT_PILL.UNDER_REVIEW
                   : PAYMENT_PILL.PENDING;
 
                 return (
                   <div key={payment.id} className="flex items-center justify-between py-3">
                     <p className="text-sm text-white/70">{formatDate(payment.dueDate)}</p>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap justify-end">
                       <p className="text-sm font-medium text-white">{formatRM(payment.amount)}</p>
                       <span className={pillClass}>
-                        {overdue ? 'Overdue' : payment.status.charAt(0) + payment.status.slice(1).toLowerCase().replace('_', ' ')}
+                        {overdue
+                          ? 'Overdue'
+                          : effectiveStatus.charAt(0) +
+                            effectiveStatus.slice(1).toLowerCase().replace('_', ' ')}
                       </span>
+                      {effectiveStatus === 'PAID' && (
+                        <a
+                          href={`/api/payments/${encodeURIComponent(payment.id)}/receipt`}
+                          download
+                          className="rounded-md border border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.08)] px-2.5 py-1 text-[11px] font-semibold text-[#E8B84B] hover:bg-[rgba(196,154,60,0.18)] transition-colors"
+                        >
+                          Receipt PDF
+                        </a>
+                      )}
                     </div>
                   </div>
                 );

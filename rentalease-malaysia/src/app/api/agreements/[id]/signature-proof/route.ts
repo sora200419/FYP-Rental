@@ -1,22 +1,20 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { buildAgreementEvent } from '@/lib/agreements/history';
-import { uploadAgreementSignatureProof } from '@/lib/cloudinary';
+import { deletePrivateAsset, uploadAgreementSignatureProof } from '@/lib/cloudinary';
 import { validateUpload } from '@/lib/uploadValidation';
 import { signatureProofFileHref } from '@/lib/privateFiles';
-
+import { requireActiveSession } from '@/lib/authz';
+import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'TENANT') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const agreement = await prisma.agreement.findUnique({
@@ -43,6 +41,19 @@ export async function POST(
     return NextResponse.json({ error: 'Agreement not found' }, { status: 404 });
   }
 
+  if (
+    agreement.tenancy.leasePartyType === 'CORPORATE' &&
+    agreement.tenancy.authorizedSignatoryUserId !== session.user.id
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Only the authorized signatory can upload signed agreement proof for this corporate tenancy.',
+      },
+      { status: 403 },
+    );
+  }
+
   if (agreement.status !== 'PENDING_SIGNATURE_PROOF') {
     return NextResponse.json(
       { error: 'Hard-copy proof can only be uploaded after digital signing.' },
@@ -65,6 +76,15 @@ export async function POST(
     );
   }
 
+  const rate = await enforceLimit(
+    uploadRateLimit,
+    session.user.id,
+    'Too many uploads. Please wait a while before uploading again.',
+  );
+  if (!rate.allowed) {
+    return NextResponse.json({ error: rate.message }, { status: 429 });
+  }
+
   let formData: FormData;
   try {
     formData = await request.formData();
@@ -83,32 +103,83 @@ export async function POST(
   // Stored as a private (authenticated) asset; see lib/cloudinary.ts.
   const { url, publicId } = await uploadAgreementSignatureProof(file.buffer, file.mimeType);
 
-  const createdProof = await prisma.$transaction(async (tx) => {
-    const proof = await tx.agreementSignatureProof.create({
-      data: {
-        agreementId: id,
-        uploadedById: session.user.id,
-        fileUrl: url,
-        publicId,
-        originalName: file.name,
-        mimeType: file.mimeType,
-        fileSize: file.size,
-        status: 'UNDER_REVIEW',
-      },
-    });
+  let createdResult:
+    | { conflict: string }
+    | {
+        conflict: null;
+        proof: {
+          id: string;
+          originalName: string;
+          mimeType: string;
+          fileSize: number;
+          status: string;
+        };
+      };
 
-    await tx.agreementEvent.create({
-      data: buildAgreementEvent({
-        agreementId: id,
-        type: 'SIGNATURE_PROOF_UPLOADED',
-        actorRole: 'TENANT',
-        actorUserId: session.user.id,
-        summary: 'Tenant uploaded the signed hard-copy proof for landlord review.',
-      }),
-    });
+  try {
+    createdResult = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${id} FOR UPDATE`;
 
-    return proof;
-  });
+      const fresh = await tx.agreement.findUnique({
+        where: { id },
+        select: {
+          status: true,
+          signatureProofs: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: { status: true },
+          },
+        },
+      });
+      if (!fresh || fresh.status !== 'PENDING_SIGNATURE_PROOF') {
+        return {
+          conflict: 'Hard-copy proof can only be uploaded after digital signing.',
+        };
+      }
+      const freshLatest = fresh.signatureProofs[0] ?? null;
+      if (freshLatest?.status === 'UNDER_REVIEW') {
+        return { conflict: 'Your signed copy is already under landlord review.' };
+      }
+      if (freshLatest?.status === 'APPROVED') {
+        return { conflict: 'Your signed copy has already been approved.' };
+      }
+
+      const proof = await tx.agreementSignatureProof.create({
+        data: {
+          agreementId: id,
+          uploadedById: session.user.id,
+          fileUrl: url,
+          publicId,
+          originalName: file.name,
+          mimeType: file.mimeType,
+          fileSize: file.size,
+          status: 'UNDER_REVIEW',
+        },
+      });
+
+      await tx.agreementEvent.create({
+        data: buildAgreementEvent({
+          agreementId: id,
+          type: 'SIGNATURE_PROOF_UPLOADED',
+          actorRole: 'TENANT',
+          actorUserId: session.user.id,
+          summary: 'Tenant uploaded the signed hard-copy proof for landlord review.',
+        }),
+      });
+
+      return { conflict: null, proof };
+    });
+  } catch (err) {
+    await deletePrivateAsset({ url, publicId }).catch(() => null);
+    throw err;
+  }
+
+  if (createdResult.conflict !== null) {
+    await deletePrivateAsset({ url, publicId }).catch(() => null);
+    return NextResponse.json({ error: createdResult.conflict }, { status: 409 });
+  }
+
+  const createdProof = createdResult.proof;
 
   await createNotification(
     agreement.tenancy.room.property.landlordId,

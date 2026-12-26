@@ -7,14 +7,24 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && prisma migrate deploy && tsx scripts/bootstrap-admin.ts && next build",
+    "build": "prisma generate && next build",
+    "build:vercel": "prisma generate && prisma migrate deploy && tsx scripts/bootstrap-admin.ts && next build",
     "start": "next start",
     "lint": "eslint",
+    "lint:strict": "eslint --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
     "test:watch": "vitest",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "deploy:migrate": "prisma migrate deploy && tsx scripts/bootstrap-admin.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-admin.ts",
     "postinstall": "prisma generate"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

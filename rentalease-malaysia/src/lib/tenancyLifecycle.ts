@@ -1,3 +1,23 @@
+import { startOfNextMalaysiaDayUtcDate } from './malaysiaTime';
+
+type DepositAmountLike = number | string | { toString(): string } | null | undefined;
+
+export function isZeroDeposit(depositAmount?: DepositAmountLike): boolean {
+  if (depositAmount == null) return false;
+  const numeric = Number(depositAmount);
+  return Number.isFinite(numeric) && numeric <= 0;
+}
+
+export function isDepositSatisfied({
+  depositStatus,
+  depositAmount,
+}: {
+  depositStatus?: string | null;
+  depositAmount?: DepositAmountLike;
+}): boolean {
+  return depositStatus === 'PAID' || isZeroDeposit(depositAmount);
+}
+
 type RenewalPeriodInput = {
   currentEndDate: Date;
   startDate: Date;
@@ -8,12 +28,14 @@ type RenewalPeriodInput = {
 type TenancyActivationInput = {
   currentTenancyStatus: string;
   depositStatus?: string | null;
+  depositAmount?: DepositAmountLike;
   agreementStatus?: string | null;
 };
 
 type MoveInConditionReportInput = {
   tenancyStatus: string;
   depositStatus?: string | null;
+  depositAmount?: DepositAmountLike;
 };
 
 type RentPaymentLifecycleInput = {
@@ -51,9 +73,14 @@ export function validateRenewalPeriod({
 export function validateImmediateTerminationDate(
   terminationDate: Date,
   now = new Date(),
+  minDate?: Date,
 ) {
   if (terminationDate.getTime() > now.getTime()) {
     return 'Future termination dates are not supported. Use the termination action on the actual termination date.';
+  }
+
+  if (minDate && terminationDate.getTime() < minDate.getTime()) {
+    return 'Termination date cannot be earlier than the tenancy start date.';
   }
 
   return null;
@@ -62,12 +89,13 @@ export function validateImmediateTerminationDate(
 export function getTenancyStatusAfterAgreementSignatureApproval({
   currentTenancyStatus,
   depositStatus,
+  depositAmount,
 }: TenancyActivationInput) {
   if (currentTenancyStatus === 'TERMINATED' || currentTenancyStatus === 'EXPIRED') {
     return currentTenancyStatus;
   }
 
-  return depositStatus === 'PAID' ? 'ACTIVE' : 'PENDING';
+  return isDepositSatisfied({ depositStatus, depositAmount }) ? 'ACTIVE' : 'PENDING';
 }
 
 export function getTenancyStatusAfterDepositApproval({
@@ -84,8 +112,9 @@ export function getTenancyStatusAfterDepositApproval({
 export function canCreateMoveInConditionReport({
   tenancyStatus,
   depositStatus,
+  depositAmount,
 }: MoveInConditionReportInput) {
-  return tenancyStatus === 'ACTIVE' && depositStatus === 'PAID';
+  return tenancyStatus === 'ACTIVE' && isDepositSatisfied({ depositStatus, depositAmount });
 }
 
 export function getRentPaymentStatusForTenancyLifecycle({
@@ -105,7 +134,7 @@ export function getRentPaymentStatusForTenancyLifecycle({
   const terminationDate =
     terminatedAt instanceof Date ? terminatedAt : new Date(terminatedAt);
 
-  return dueDate.getTime() > terminationDate.getTime()
+  return dueDate.getTime() >= startOfNextMalaysiaDayUtcDate(terminationDate).getTime()
     ? 'WAIVED'
     : paymentStatus;
 }
@@ -113,6 +142,7 @@ export function getRentPaymentStatusForTenancyLifecycle({
 type UnstartedTenancyCancellationInput = {
   tenancyStatus: string;
   depositStatus?: string | null;
+  depositAmount?: DepositAmountLike;
   agreementStatus?: string | null;
 };
 
@@ -125,12 +155,16 @@ type UnstartedTenancyCancellationInput = {
 export function getUnstartedTenancyCancellationBlocker({
   tenancyStatus,
   depositStatus,
+  depositAmount,
   agreementStatus,
 }: UnstartedTenancyCancellationInput): string | null {
   if (tenancyStatus !== 'INVITED' && tenancyStatus !== 'PENDING') {
     return 'Only invitations and tenancies that have not started can be cancelled.';
   }
-  if (depositStatus === 'UNDER_REVIEW' || depositStatus === 'PAID') {
+  if (
+    !isZeroDeposit(depositAmount) &&
+    (depositStatus === 'UNDER_REVIEW' || depositStatus === 'PAID')
+  ) {
     return 'The tenant has already submitted the security deposit, so this tenancy can no longer be cancelled.';
   }
   if (agreementStatus === 'PENDING_SIGNATURE_PROOF' || agreementStatus === 'SIGNED') {

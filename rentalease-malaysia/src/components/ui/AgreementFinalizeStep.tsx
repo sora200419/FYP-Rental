@@ -201,7 +201,8 @@ export default function AgreementFinalizeStep({
         { method: 'POST' },
       );
       if (!res.ok) throw new Error('extraction failed');
-      const data: ExtractedTerms = await res.json();
+      const data = (await res.json().catch(() => null)) as ExtractedTerms | null;
+      if (!data) throw new Error('Request timed out or server returned an unexpected response.');
       setExtracted(data);
       // Pre-fill confirmed values from extraction; fall back to current if null
       setConfirmedStartDate(

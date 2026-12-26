@@ -1,3 +1,5 @@
+import { isZeroDeposit } from './tenancyLifecycle';
+
 type DeductionWithStoredPhotoIds = {
   photoIds?: string | null;
 };
@@ -30,6 +32,8 @@ export type DepositSettlementEntryInput = {
   role: 'LANDLORD' | 'TENANT';
   acknowledgedMoveOut: boolean;
   depositRefundStatus?: string | null;
+  depositAmount?: number | string | { toString(): string } | null;
+  tenancyStatus?: string;
 };
 
 export type DepositSettlementEntry = {
@@ -78,8 +82,14 @@ export function getDepositSettlementEntry({
   role,
   acknowledgedMoveOut,
   depositRefundStatus,
+  depositAmount,
+  tenancyStatus,
 }: DepositSettlementEntryInput): DepositSettlementEntry | null {
   if (role !== 'LANDLORD' || !acknowledgedMoveOut) return null;
+  if (isZeroDeposit(depositAmount)) return null;
+  if (tenancyStatus && tenancyStatus !== 'EXPIRED' && tenancyStatus !== 'TERMINATED') {
+    return null;
+  }
 
   if (!depositRefundStatus) {
     return {
@@ -103,6 +113,16 @@ export function getDepositSettlementEntry({
 
 export function canLandlordWithdrawDeduction(status: string) {
   return status === 'PROPOSED' || status === 'DISPUTED';
+}
+
+export function canLandlordReviseDeduction(status: string) {
+  return status === 'PROPOSED' || status === 'DISPUTED';
+}
+
+export function getRefundStatusAfterDeductionRevision(
+  currentStatus: DepositRefundWorkflowStatus,
+): DepositRefundWorkflowStatus {
+  return currentStatus === 'PROPOSED' ? 'PROPOSED' : 'IN_REVIEW';
 }
 
 export function getRefundStatusAfterDeductionWithdrawal(

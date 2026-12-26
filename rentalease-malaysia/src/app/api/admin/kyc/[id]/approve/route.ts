@@ -1,27 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { sendKycApprovedEmail } from '@/lib/email';
 import { logAudit, getIp } from '@/lib/audit';
+import { requireActiveSession } from '@/lib/authz';
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (session.user.role !== 'ADMIN') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['ADMIN']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
   const submission = await prisma.kycSubmission.findUnique({
     where: { id },
-    include: { user: { select: { id: true, name: true, email: true, role: true } } },
+    include: {
+      user: { select: { id: true, name: true, email: true, role: true, deletedAt: true, isSuspended: true } },
+    },
   });
 
   if (!submission) return NextResponse.json({ error: 'Submission not found' }, { status: 404 });
+  if (submission.user.deletedAt)
+    return NextResponse.json({ error: 'Cannot approve KYC for a deleted user' }, { status: 409 });
+  if (submission.user.isSuspended)
+    return NextResponse.json({ error: 'Cannot approve KYC for a suspended user' }, { status: 409 });
   if (submission.status !== 'PENDING')
     return NextResponse.json({ error: 'Submission is not pending' }, { status: 409 });
 

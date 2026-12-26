@@ -182,6 +182,7 @@ export default function NewTenancyForm({
 
   const leasePartyType = watch('leasePartyType');
   const watchedEmail = watch('tenantEmail');
+  const watchedStartDate = watch('startDate');
 
   useEffect(() => {
     if (leasePartyType !== 'INDIVIDUAL') {
@@ -308,7 +309,7 @@ export default function NewTenancyForm({
                       placeholder="tenant@example.com"
                       className={inputClass}
                       onChange={(e) => {
-                        emailRhfOnChange(e);
+                        void emailRhfOnChange(e);
                         setTenantLookup({ status: 'idle' });
                       }}
                     />
@@ -572,7 +573,7 @@ export default function NewTenancyForm({
                 <input
                   {...register('endDate')}
                   type="date"
-                  min={today}
+                  min={watchedStartDate || today}
                   className={inputClass}
                 />
               </Field>
@@ -593,7 +594,7 @@ export default function NewTenancyForm({
               <Field
                 label="Security Deposit (RM)"
                 error={errors.depositAmount?.message}
-                hint="Typically 2-3 months rent in Malaysia"
+                hint="Typically 2–3 months rent in Malaysia. Enter 0 if no deposit is required."
               >
                 <input
                   {...register('depositAmount')}

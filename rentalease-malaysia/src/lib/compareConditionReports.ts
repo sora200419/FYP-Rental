@@ -3,6 +3,8 @@ export type ComparisonPhoto = {
   imageUrl: string
   room: string
   caption: string | null
+  capturedAt?: string | null
+  cameraModel?: string | null
 }
 
 export type RoomGroup = {

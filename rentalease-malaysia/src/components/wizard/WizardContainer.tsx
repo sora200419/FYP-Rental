@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AgreementPreferences } from '@prisma/client';
 import { type WizardFormData, DEFAULT_FORM, getInitialWizardStep } from './WizardTypes';
@@ -86,7 +86,14 @@ const STEP_TITLES = [
 export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: WizardContainerProps) {
   const router = useRouter();
   const [step, setStep] = useState(() => getInitialWizardStep(existingPreferences?.completedSteps));
-  const currentStep = step + 1; // 1-indexed for display
+  const currentStep = step + 1;
+  const [maxCompletedSteps, setMaxCompletedSteps] = useState(
+    () => existingPreferences?.completedSteps ?? 0,
+  );
+  const [hasCompleted, setHasCompleted] = useState(
+    () => existingPreferences?.isComplete === true,
+  );
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const [form, setForm] = useState<WizardFormData>(() =>
     buildInitialForm(tenancyId, existingPreferences),
@@ -94,41 +101,63 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [loadingMessage, setLoadingMessage] = useState('');
 
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, []);
+
   const updateForm = useCallback((updates: Partial<WizardFormData>) => {
+    setSaveMessage(null);
     setForm((prev) => ({ ...prev, ...updates }));
   }, []);
 
   const buildPayload = useCallback(
-    (isComplete: boolean) => {
+    (isComplete: boolean, completedStepsOverride?: number) => {
       const { tenancyId: _tid, ...rest } = form;
+      void _tid;
       return {
         tenancyId,
         ...rest,
+        petsMaxCount: form.petsPolicy === 'NONE' ? null : form.petsMaxCount,
+        petsDeposit: form.petsPolicy === 'NONE' ? null : form.petsDeposit,
+        overnightMaxNights: form.overnightGuests === 'LIMITED' ? form.overnightMaxNights : null,
+        quietHoursCustom: form.quietHoursPolicy === 'CUSTOM' ? form.quietHoursCustom : null,
+        latePenaltyAmount: form.latePenaltyType === 'NONE' ? null : form.latePenaltyAmount,
+        rentIncreasePercent:
+          form.rentIncreaseTerms === 'FIXED_PERCENT' ? form.rentIncreasePercent : null,
+        earlyTerminationMonths:
+          form.earlyTerminationPenalty === 'MONTHS_RENT' ? form.earlyTerminationMonths : null,
         acceptablePaymentMethods: JSON.stringify(form.acceptablePaymentMethods),
         deductionCategories: JSON.stringify(form.deductionCategories),
-        completedSteps: Math.max(currentStep, existingPreferences?.completedSteps ?? 0),
+        completedSteps: completedStepsOverride ?? Math.max(currentStep, maxCompletedSteps),
         isComplete,
       };
     },
-    [form, tenancyId, currentStep, existingPreferences],
+    [form, tenancyId, currentStep, maxCompletedSteps],
   );
 
   const savePreferences = useCallback(
-    async (isComplete: boolean) => {
+    async (isComplete: boolean, completedStepsOverride?: number) => {
       setSaving(true);
       setError(null);
+      setSaveMessage(null);
+      const nextCompletedSteps = completedStepsOverride ?? Math.max(currentStep, maxCompletedSteps);
       try {
         const res = await fetch('/api/agreement-preferences', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildPayload(isComplete)),
+          body: JSON.stringify(buildPayload(isComplete, nextCompletedSteps)),
         });
         if (!res.ok) {
-          const data = await res.json();
-          throw new Error(data.error ?? 'Failed to save preferences');
+          const data = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(data?.error ?? 'Failed to save preferences');
         }
+        setMaxCompletedSteps((prev) => Math.max(prev, nextCompletedSteps));
+        if (isComplete) setHasCompleted(true);
         return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Save failed');
@@ -137,11 +166,11 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
         setSaving(false);
       }
     },
-    [buildPayload],
+    [buildPayload, currentStep, maxCompletedSteps],
   );
 
   const handleNext = async () => {
-    const ok = await savePreferences(false);
+    const ok = await savePreferences(hasCompleted);
     if (ok) {
       setStep((s) => Math.min(s + 1, 5));
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -149,12 +178,20 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
   };
 
   const handleBack = () => {
+    setSaveMessage(null);
     setStep((s) => Math.max(s - 1, 0));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSaveOnly = async () => {
+    const ok = await savePreferences(true, 6);
+    if (ok) {
+      setSaveMessage('Preferences saved. You can generate the agreement whenever ready.');
+    }
+  };
+
   const handleComplete = async () => {
-    const saved = await savePreferences(true);
+    const saved = await savePreferences(true, 6);
     if (!saved) return;
 
     setGenerating(true);
@@ -167,7 +204,8 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
     ];
     let msgIdx = 0;
     setLoadingMessage(messages[0]);
-    const interval = setInterval(() => {
+    if (intervalRef.current) clearInterval(intervalRef.current);
+    intervalRef.current = setInterval(() => {
       msgIdx = (msgIdx + 1) % messages.length;
       setLoadingMessage(messages[msgIdx]);
     }, 20000);
@@ -178,18 +216,25 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tenancyId }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? 'Generation failed');
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      if (!res.ok || !data) {
+        throw new Error(
+          data?.error ??
+            'Request timed out or server returned an unexpected response. Please try again.',
+        );
+      }
       router.push(`/dashboard/landlord/tenancies/${tenancyId}/agreement`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation failed. Please try again.');
       setGenerating(false);
     } finally {
-      clearInterval(interval);
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
     }
   };
 
-  // Full-screen generating overlay
   if (generating) {
     return (
       <div className="fixed inset-0 bg-[#1C2740] z-50 flex flex-col items-center justify-center p-8">
@@ -247,10 +292,15 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
         </div>
       </div>
 
-      {/* Error */}
+      {/* Error / success */}
       {error && (
         <div className="mb-4 bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-lg px-4 py-3 text-sm text-[#f87171]">
           {error}
+        </div>
+      )}
+      {saveMessage && (
+        <div className="mb-4 bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] rounded-lg px-4 py-3 text-sm text-[#4ade80]">
+          {saveMessage}
         </div>
       )}
 
@@ -265,7 +315,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
       </div>
 
       {/* Navigation */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={handleBack}
@@ -278,7 +328,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
         {step < 5 ? (
           <button
             type="button"
-            onClick={handleNext}
+            onClick={() => { void handleNext(); }}
             disabled={saving}
             className="px-6 py-2.5 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] rounded-lg text-sm font-semibold transition-colors disabled:opacity-60 flex items-center gap-2"
           >
@@ -292,21 +342,31 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
             )}
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={handleComplete}
-            disabled={saving}
-            className="px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-60 flex items-center gap-2"
-          >
-            {saving ? (
-              <>
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Saving…
-              </>
-            ) : (
-              'Complete & Generate Agreement'
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { void handleSaveOnly(); }}
+              disabled={saving}
+              className="px-4 py-2.5 border border-[rgba(196,154,60,0.3)] text-[#C49A3C] hover:bg-[rgba(196,154,60,0.08)] rounded-lg text-sm font-semibold transition-colors disabled:opacity-60"
+            >
+              {saving ? 'Saving…' : 'Save Preferences'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { void handleComplete(); }}
+              disabled={saving}
+              className="px-6 py-2.5 bg-green-600 hover:bg-green-700 text-white rounded-lg text-sm font-semibold transition-colors disabled:opacity-60 flex items-center gap-2"
+            >
+              {saving ? (
+                <>
+                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                'Complete & Generate Agreement'
+              )}
+            </button>
+          </div>
         )}
       </div>
     </div>

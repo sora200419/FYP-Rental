@@ -1,6 +1,7 @@
-// Links to private files (KYC images, signed agreement scans). These point at
-// /api/files/* routes, which check who is asking and then redirect to a
-// short-lived signed Cloudinary link. Safe to import from client components.
+// Links to private files (KYC images, signed agreement scans, bank transfer
+// slips). These point at /api/files/* routes, which check who is asking and
+// stream the bytes directly with private, no-store headers. Safe to import
+// from client components.
 
 export type KycImagePart = 'front' | 'back' | 'selfie';
 
@@ -12,4 +13,25 @@ export function kycImageHref(submissionId: string, part: KycImagePart): string {
 
 export function signatureProofFileHref(proofId: string): string {
   return `/api/files/signature-proofs/${encodeURIComponent(proofId)}`;
+}
+
+export function paymentProofFileHref(proofId: string): string {
+  return `/api/files/payment-proofs/${encodeURIComponent(proofId)}`;
+}
+
+export function depositProofFileHref(proofId: string): string {
+  return `/api/files/deposit-proofs/${encodeURIComponent(proofId)}`;
+}
+
+export function refundProofFileHref(refundId: string): string {
+  return `/api/files/refund-proofs/${encodeURIComponent(refundId)}`;
+}
+
+export function duitNowQrFileHref(landlordId: string): string {
+  return `/api/files/duitnow-qr/${encodeURIComponent(landlordId)}`;
+}
+
+export function isPdfAssetUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /\.pdf(?:$|\?)/i.test(url);
 }

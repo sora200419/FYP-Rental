@@ -1,14 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 import { createNotification } from '@/lib/notifications';
 import { sendInvitationEmail } from '@/lib/email';
 import { getIp } from '@/lib/audit';
-import { deleteUnstartedTenancy } from '@/lib/tenancyCancellation';
-import { getUnstartedTenancyCancellationBlocker } from '@/lib/tenancyLifecycle';
+import {
+  deleteUnstartedTenancy,
+  TenancyCancellationBlockedError,
+  TenancyNotFoundError,
+} from '@/lib/tenancyCancellation';
+import {
+  getUnstartedTenancyCancellationBlocker,
+  isZeroDeposit,
+  validateRenewalPeriod,
+} from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { requireActiveSession } from '@/lib/authz';
+import { malaysiaTodayIso } from '@/lib/malaysiaTime';
 
 const editSchema = z
   .object({
@@ -36,8 +44,9 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession();
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: tenancyId } = await params;
 
@@ -72,11 +81,9 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: tenancyId } = await params;
 
@@ -100,6 +107,9 @@ export async function PATCH(
       authorizedSignatoryUser: {
         select: { id: true, name: true, email: true },
       },
+      renewalOf: {
+        select: { endDate: true },
+      },
     },
   });
 
@@ -118,6 +128,16 @@ export async function PATCH(
           tenancy.status === 'ACTIVE'
             ? 'This tenancy is already active. Terms cannot be changed after the agreement is signed.'
             : 'Only invited or pending tenancies can be edited.',
+      },
+      { status: 409 },
+    );
+  }
+
+  if (tenancy.depositStatus === 'UNDER_REVIEW' || tenancy.depositStatus === 'PAID') {
+    return NextResponse.json(
+      {
+        error:
+          'Financial terms cannot be changed once the security deposit has been submitted or paid.',
       },
       { status: 409 },
     );
@@ -148,13 +168,25 @@ export async function PATCH(
     const body = await request.json();
     const data = editSchema.parse(body);
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = malaysiaTodayIso();
     if (data.startDate < today) {
       return NextResponse.json(
         { error: 'Start date cannot be in the past' },
         { status: 400 },
       );
     }
+
+    if (tenancy.renewalOfTenancyId && tenancy.renewalOf) {
+      const renewalError = validateRenewalPeriod({
+        currentEndDate: tenancy.renewalOf.endDate,
+        startDate: new Date(data.startDate),
+        endDate: new Date(data.endDate),
+      });
+      if (renewalError) {
+        return NextResponse.json({ error: renewalError }, { status: 400 });
+      }
+    }
+
     const normalizedInvitationEmail = data.invitationEmail?.toLowerCase() ?? null;
     let recipientUpdateData: Record<string, string | null> = {};
     let newRecipient:
@@ -180,14 +212,19 @@ export async function PATCH(
       }
 
       if (normalizedInvitationEmail !== currentRecipientEmail) {
-        const replacementUser = await prisma.user.findUnique({
-          where: { email: normalizedInvitationEmail },
-          select: { id: true, name: true, email: true, role: true },
+        const replacementUser = await prisma.user.findFirst({
+          where: {
+            email: normalizedInvitationEmail,
+            role: 'TENANT',
+            deletedAt: null,
+            isSuspended: false,
+          },
+          select: { id: true, name: true, email: true, role: true, icNumber: true },
         });
 
-        if (!replacementUser || replacementUser.role !== 'TENANT') {
+        if (!replacementUser) {
           return NextResponse.json(
-            { error: 'No tenant account found with that email address' },
+            { error: 'No active tenant account found with that email address' },
             { status: 404 },
           );
         }
@@ -200,10 +237,15 @@ export async function PATCH(
                 authorizedSignatoryUserId: replacementUser.id,
                 authorizedSignatoryName:
                   replacementUser.name ?? tenancy.authorizedSignatoryName ?? tenancy.tenant.name,
+                authorizedSignatoryIC: replacementUser.icNumber ?? null,
+                authorizedSignatoryRole: null,
               }
             : { tenantId: replacementUser.id };
       }
     }
+
+    const resetRejectedDeposit =
+      isZeroDeposit(data.depositAmount) && tenancy.depositStatus === 'REJECTED';
 
     const updated = await prisma.tenancy.update({
       where: { id: tenancyId },
@@ -212,6 +254,9 @@ export async function PATCH(
         endDate: new Date(data.endDate),
         monthlyRent: data.monthlyRent,
         depositAmount: data.depositAmount,
+        ...(resetRejectedDeposit
+          ? { depositStatus: 'PENDING' as const, depositRejectionReason: null }
+          : {}),
         ...recipientUpdateData,
       },
       select: {
@@ -283,16 +328,16 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const tenancy = await prisma.tenancy.findFirst({
     where: { id, room: { property: { landlordId: session.user.id } } },
     select: {
       status: true,
+      depositAmount: true,
       depositStatus: true,
       tenantId: true,
       agreement: { select: { status: true } },
@@ -304,17 +349,28 @@ export async function DELETE(
   const blocker = getUnstartedTenancyCancellationBlocker({
     tenancyStatus: tenancy.status,
     depositStatus: tenancy.depositStatus,
+    depositAmount: tenancy.depositAmount,
     agreementStatus: tenancy.agreement?.status,
   });
   if (blocker) return NextResponse.json({ error: blocker }, { status: 409 });
 
-  await deleteUnstartedTenancy({
-    tenancyId: id,
-    actorId: session.user.id,
-    action: 'TENANCY_CANCELLED',
-    reason: 'CANCELLED_BY_LANDLORD',
-    ipAddress: getIp(request),
-  });
+  try {
+    await deleteUnstartedTenancy({
+      tenancyId: id,
+      actorId: session.user.id,
+      action: 'TENANCY_CANCELLED',
+      reason: 'CANCELLED_BY_LANDLORD',
+      ipAddress: getIp(request),
+    });
+  } catch (err) {
+    if (err instanceof TenancyNotFoundError) {
+      return NextResponse.json({ error: 'Tenancy not found' }, { status: 404 });
+    }
+    if (err instanceof TenancyCancellationBlockedError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
 
   await createNotification(
     tenancy.tenantId,

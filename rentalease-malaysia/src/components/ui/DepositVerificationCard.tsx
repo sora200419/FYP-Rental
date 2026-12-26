@@ -2,17 +2,20 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { useToast } from './ToastProvider';
+import { safeParseJson } from '@/lib/safeJson';
 
 interface Proof {
   id: string;
   imageUrl: string;
+  isPdf?: boolean;
   createdAt: Date;
 }
 
 interface Props {
   tenancyId: string;
   depositAmount: string;
+  depositAmountNumber?: number;
   depositStatus: string;
   proofs: Proof[];
   rejectionReason?: string | null;
@@ -21,15 +24,35 @@ interface Props {
 export default function DepositVerificationCard({
   tenancyId,
   depositAmount,
+  depositAmountNumber,
   depositStatus,
   proofs,
   rejectionReason,
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
   const [mode, setMode] = useState<'idle' | 'rejecting'>('idle');
   const [rejectReason, setRejectReason] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  if (depositAmountNumber !== undefined && depositAmountNumber <= 0) {
+    return (
+      <div className="mt-4 border-t border-[rgba(196,154,60,0.1)] pt-4">
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-sm font-semibold text-white/70">
+            Deposit — {depositAmount}
+          </p>
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/5 text-white/50">
+            Not Required
+          </span>
+        </div>
+        <p className="text-xs text-white/40">
+          No security deposit required (RM 0.00). Tenancy activates once the agreement is signed.
+        </p>
+      </div>
+    );
+  }
 
   const handleVerify = async (action: 'APPROVE' | 'REJECT') => {
     setIsLoading(true);
@@ -50,15 +73,24 @@ export default function DepositVerificationCard({
         },
       );
 
-      const result = await res.json();
+      const result = await safeParseJson<{ error?: string }>(res);
       if (!res.ok) {
-        setError(result.error ?? 'Something went wrong.');
+        const msg = result?.error ?? 'Something went wrong.';
+        setError(msg);
+        toast.error(msg);
         return;
       }
 
+      toast.success(
+        action === 'APPROVE'
+          ? 'Security deposit confirmed.'
+          : 'Deposit proof rejected.',
+      );
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
@@ -110,13 +142,18 @@ export default function DepositVerificationCard({
               aria-label={`View deposit proof ${index + 1}`}
               className={index === 0 ? 'sm:col-span-2' : ''}
             >
-              <Image
-                src={proof.imageUrl}
-                alt={`Deposit proof ${index + 1}`}
-                width={index === 0 ? 800 : 400}
-                height={index === 0 ? 224 : 128}
-                className={`w-full rounded-lg object-cover ${index === 0 ? 'h-56' : 'h-32'}`}
-              />
+              {proof.isPdf ? (
+                <div className={`flex w-full items-center justify-center rounded-lg border border-[rgba(196,154,60,0.2)] bg-white/[0.04] text-sm font-semibold text-[#C49A3C] hover:bg-white/[0.06] ${index === 0 ? 'h-24' : 'h-20'}`}>
+                  Open PDF Proof ↗
+                </div>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={proof.imageUrl}
+                  alt={`Deposit proof ${index + 1}`}
+                  className={`w-full rounded-lg object-cover ${index === 0 ? 'h-56' : 'h-32'}`}
+                />
+              )}
             </a>
           ))}
         </div>
@@ -131,13 +168,15 @@ export default function DepositVerificationCard({
       {depositStatus === 'UNDER_REVIEW' && mode === 'idle' && (
         <div className="flex gap-2">
           <button
-            onClick={() => handleVerify('APPROVE')}
+            type="button"
+            onClick={() => void handleVerify('APPROVE')}
             disabled={isLoading}
             className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
           >
             {isLoading ? 'Processing…' : 'Confirm Paid'}
           </button>
           <button
+            type="button"
             onClick={() => setMode('rejecting')}
             disabled={isLoading}
             className="flex-1 border border-[rgba(248,113,113,0.25)] text-[#f87171] hover:bg-[rgba(248,113,113,0.08)] disabled:opacity-50 text-sm font-semibold py-2 rounded-lg transition-colors"
@@ -158,6 +197,7 @@ export default function DepositVerificationCard({
           />
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={() => {
                 setMode('idle');
                 setRejectReason('');
@@ -168,7 +208,8 @@ export default function DepositVerificationCard({
               Cancel
             </button>
             <button
-              onClick={() => handleVerify('REJECT')}
+              type="button"
+              onClick={() => void handleVerify('REJECT')}
               disabled={isLoading || rejectReason.trim().length < 10}
               className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
             >

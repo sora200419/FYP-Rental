@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import {
   buildAgreementEvent,
   buildAgreementRevision,
 } from '@/lib/agreements/history';
+import { requireActiveSession } from '@/lib/authz';
 import { z } from 'zod';
 
 const bodySchema = z.object({
@@ -14,24 +13,23 @@ const bodySchema = z.object({
     .min(
       100,
       'Agreement content is too short — please do not delete the entire document.',
-    ),
-  resolvedChangeRequestIds: z.array(z.string().min(1)).optional().default([]),
+    )
+    .max(100_000, 'Agreement content is too long.'),
+  resolvedChangeRequestIds: z.array(z.string().min(1)).max(50).optional().default([]),
 });
 
 // PATCH /api/agreements/[id]/content
 // Allows the landlord to save a manually edited (or AI-assisted) version
 // of the agreement rawContent. The status is reset to DRAFT so they must
 // re-finalize before the tenant can see the changes.
-// Blocked if the agreement is SIGNED — a signed agreement is immutable.
+// Blocked if the agreement is SIGNED or PENDING_SIGNATURE_PROOF.
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: agreementId } = await params;
 
@@ -59,10 +57,6 @@ export async function PATCH(
       { status: 404 },
     );
 
-  // A signed agreement is a legally acknowledged document — it cannot be
-  // altered. That includes PENDING_SIGNATURE_PROOF: the tenant has already
-  // signed digitally and the contentHash/blockchain anchor refer to this exact
-  // text. If changes are needed after signing, a new tenancy must be created.
   if (agreement.status === 'SIGNED' || agreement.status === 'PENDING_SIGNATURE_PROOF')
     return NextResponse.json(
       {
@@ -76,11 +70,33 @@ export async function PATCH(
     const body = await request.json();
     const { rawContent, resolvedChangeRequestIds } = bodySchema.parse(body);
 
-    const currentRevisionCount = await prisma.agreementRevision.count({
-      where: { agreementId },
-    });
+    const txResult = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${agreementId} FOR UPDATE`;
 
-    const updated = await prisma.$transaction(async (tx) => {
+      const fresh = await tx.agreement.findUnique({
+        where: { id: agreementId },
+        select: {
+          status: true,
+          plainLanguageSummary: true,
+          plainLanguageSummaryMs: true,
+          redFlags: true,
+          redFlagsMs: true,
+        },
+      });
+      if (
+        !fresh ||
+        fresh.status === 'SIGNED' ||
+        fresh.status === 'PENDING_SIGNATURE_PROOF'
+      ) {
+        return { conflict: true as const, savedAgreement: null };
+      }
+
+      const maxRev = await tx.agreementRevision.aggregate({
+        where: { agreementId },
+        _max: { versionNumber: true },
+      });
+      const versionNumber = (maxRev._max.versionNumber ?? 0) + 1;
+
       const savedAgreement = await tx.agreement.update({
         where: { id: agreementId },
         data: {
@@ -118,12 +134,12 @@ export async function PATCH(
       await tx.agreementRevision.create({
         data: buildAgreementRevision({
           agreementId,
-          versionNumber: currentRevisionCount + 1,
+          versionNumber,
           rawContent,
-          plainLanguageSummary: agreement.plainLanguageSummary,
-          plainLanguageSummaryMs: agreement.plainLanguageSummaryMs,
-          redFlags: agreement.redFlags ?? '[]',
-          redFlagsMs: agreement.redFlagsMs,
+          plainLanguageSummary: fresh.plainLanguageSummary,
+          plainLanguageSummaryMs: fresh.plainLanguageSummaryMs,
+          redFlags: fresh.redFlags ?? '[]',
+          redFlagsMs: fresh.redFlagsMs,
           createdByUserId: session.user.id,
         }),
       });
@@ -141,11 +157,21 @@ export async function PATCH(
         }),
       });
 
-      return savedAgreement;
+      return { conflict: false as const, savedAgreement };
     });
 
+    if (txResult.conflict) {
+      return NextResponse.json(
+        {
+          error:
+            'This agreement has been signed by the tenant and can no longer be edited. If changes are required, please discuss with your tenant.',
+        },
+        { status: 409 },
+      );
+    }
+
     return NextResponse.json(
-      { message: 'Agreement updated successfully.', agreement: updated },
+      { message: 'Agreement updated successfully.', agreement: txResult.savedAgreement },
       { status: 200 },
     );
   } catch (error) {

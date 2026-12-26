@@ -14,6 +14,7 @@ export default async function DashboardLayout({
 }) {
   const session = await getServerSession(authOptions);
   if (!session) redirect('/login');
+  if (session.user.isSuspended) redirect('/login?reason=suspended');
 
   let isVerified = true;
   let kycState: 'none' | 'PENDING' | 'REJECTED' = 'none';

@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { useToast } from './ToastProvider';
+import { safeParseJson } from '@/lib/safeJson';
 
 interface Props {
   // Pre-filled from the server component — the current stored values
@@ -30,6 +32,7 @@ export default function ProfileForm({
   role,
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
   const { update: updateSession } = useSession();
 
   const [name, setName] = useState(initialName);
@@ -78,20 +81,25 @@ export default function ProfileForm({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
+      const data = await safeParseJson<{ error?: string }>(res);
 
       if (!res.ok) {
-        setError(data.error || 'Failed to update profile.');
+        const msg = data?.error || 'Failed to update profile.';
+        setError(msg);
+        toast.error(msg);
         return;
       }
 
       setSuccess(true);
+      toast.success('Profile updated successfully.');
       // Push the new name into the JWT token so the sidebar updates immediately
       await updateSession({ name: name.trim() });
       router.refresh();
       setTimeout(() => setSuccess(false), 4000);
     } catch {
-      setError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsSaving(false);
     }

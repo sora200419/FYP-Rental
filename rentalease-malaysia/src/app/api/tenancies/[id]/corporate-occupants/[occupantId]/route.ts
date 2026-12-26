@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
 import { z } from 'zod';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { canManageCorporateOccupants } from '@/lib/corporate-tenancy-access';
 
 type ActorRole = 'LANDLORD' | 'TENANT' | 'ADMIN';
 
+const ACTIVE_ROSTER_STATUSES = ['INVITED', 'PENDING', 'ACTIVE'];
+
 const occupantSchema = z.object({
+  mode: z.enum(['EDIT', 'REPLACE']).default('EDIT'),
   name: z.string().trim().min(1, 'Occupant name is required').max(100),
   icNumber: z.string().trim().max(30).optional().nullable(),
   phone: z.string().trim().max(30).optional().nullable(),
@@ -35,6 +37,7 @@ async function getManageableOccupant(
     include: {
       tenancy: {
         select: {
+          status: true,
           authorizedSignatoryUserId: true,
         },
       },
@@ -58,10 +61,9 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; occupantId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id, occupantId } = await params;
   const occupant = await getManageableOccupant(
@@ -78,8 +80,75 @@ export async function PATCH(
     );
   }
 
+  if (!ACTIVE_ROSTER_STATUSES.includes(occupant.tenancy.status)) {
+    return NextResponse.json(
+      { error: 'Occupant roster cannot be modified after the tenancy has ended.' },
+      { status: 409 },
+    );
+  }
+
+  if (occupant.status === 'REMOVED' || occupant.status === 'REPLACED') {
+    return NextResponse.json(
+      { error: 'Removed or replaced occupants cannot be modified.' },
+      { status: 409 },
+    );
+  }
+
+  let rawBody: unknown;
   try {
-    const body = occupantSchema.parse(await request.json());
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  try {
+    const body = occupantSchema.parse(rawBody);
+
+    if (body.mode === 'REPLACE') {
+      const created = await prisma.$transaction(async (tx) => {
+        const markResult = await tx.corporateOccupant.updateMany({
+          where: {
+            id: occupantId,
+            tenancyId: id,
+            status: { in: ['UNLINKED', 'LINKED'] },
+          },
+          data: {
+            status: 'REPLACED',
+            linkedUserId: null,
+          },
+        });
+        if (markResult.count === 0) return null;
+
+        return tx.corporateOccupant.create({
+          data: {
+            tenancyId: id,
+            name: body.name,
+            icNumber: body.icNumber || null,
+            phone: body.phone || null,
+            roleLabel: body.roleLabel || null,
+            status: 'UNLINKED',
+          },
+          include: {
+            linkedUser: {
+              select: { id: true, name: true, email: true },
+            },
+          },
+        });
+      });
+
+      if (!created) {
+        return NextResponse.json(
+          { error: 'Occupant status changed. Please refresh and try again.' },
+          { status: 409 },
+        );
+      }
+
+      return NextResponse.json({
+        occupant: created,
+        replacedOccupantId: occupantId,
+      });
+    }
+
     const updated = await prisma.corporateOccupant.update({
       where: { id: occupantId },
       data: {
@@ -87,8 +156,6 @@ export async function PATCH(
         icNumber: body.icNumber || null,
         phone: body.phone || null,
         roleLabel: body.roleLabel || null,
-        status: occupant.status === 'LINKED' ? 'REPLACED' : 'UNLINKED',
-        linkedUserId: null,
       },
       include: {
         linkedUser: {
@@ -117,10 +184,9 @@ export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string; occupantId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id, occupantId } = await params;
   const occupant = await getManageableOccupant(
@@ -134,6 +200,20 @@ export async function DELETE(
     return NextResponse.json(
       { error: 'Corporate occupant not found' },
       { status: 404 },
+    );
+  }
+
+  if (!ACTIVE_ROSTER_STATUSES.includes(occupant.tenancy.status)) {
+    return NextResponse.json(
+      { error: 'Occupant roster cannot be modified after the tenancy has ended.' },
+      { status: 409 },
+    );
+  }
+
+  if (occupant.status === 'REMOVED' || occupant.status === 'REPLACED') {
+    return NextResponse.json(
+      { error: 'Occupant has already been removed or replaced.' },
+      { status: 409 },
     );
   }
 

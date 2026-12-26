@@ -93,3 +93,65 @@ export function canReviewConditionReport({
 
   return false;
 }
+
+export function canUploadConditionPhoto({
+  status,
+  createdById,
+  currentUserId,
+}: {
+  status: string;
+  createdById: string;
+  currentUserId: string;
+}) {
+  if (createdById === currentUserId) {
+    return status === 'DRAFT' || status === 'CORRECTION_REQUESTED';
+  }
+  return CONDITION_REPORT_INITIAL_REVIEW_STATUSES.includes(
+    status as (typeof CONDITION_REPORT_INITIAL_REVIEW_STATUSES)[number],
+  );
+}
+
+export function canDeleteConditionPhoto({
+  status,
+  createdById,
+  uploadedById,
+  currentUserId,
+}: {
+  status: string;
+  createdById: string;
+  uploadedById: string;
+  currentUserId: string;
+}) {
+  if (uploadedById !== currentUserId) return false;
+  return canUploadConditionPhoto({ status, createdById, currentUserId });
+}
+
+export function canEditConditionChecklist({
+  type,
+  status,
+  createdById,
+  currentUserId,
+}: {
+  type: string;
+  status: string;
+  createdById: string;
+  currentUserId: string;
+}) {
+  return (
+    type !== 'INSPECTION' &&
+    createdById === currentUserId &&
+    (status === 'DRAFT' || status === 'CORRECTION_REQUESTED')
+  );
+}
+
+export function canDeleteConditionReport({
+  status,
+  createdById,
+  currentUserId,
+}: {
+  status: string;
+  createdById: string;
+  currentUserId: string;
+}) {
+  return status === 'DRAFT' && createdById === currentUserId;
+}

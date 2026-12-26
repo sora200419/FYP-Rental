@@ -1,37 +1,33 @@
 @import 'tailwindcss';
 
 /*
- * Design tokens — RentalEase redesign.
- *
- * Fixed to light-mode values. The dark sidebar is a deliberate design choice
- * (sidebar bg-gray-900), not a system dark-mode response. If OS-level dark
- * mode support is ever added it should be implemented as a class toggle.
+ * Design tokens — RentalEase Navy & Gold dark theme.
  */
 :root {
   /* Canvas */
-  --app-bg:        #f9fafb;   /* gray-50  */
-  --card-bg:       #ffffff;
+  --app-bg:        #0f172a;
+  --card-bg:       #1C2740;
 
   /* Sidebar */
-  --sidebar-bg:    #111827;   /* gray-900 */
-  --sidebar-border:#1f2937;   /* gray-800 */
+  --sidebar-bg:    #1C2740;
+  --sidebar-border: rgba(196, 154, 60, 0.15);
 
   /* Accent */
-  --accent:        #2563eb;   /* blue-600 */
-  --accent-hover:  #1d4ed8;   /* blue-700 */
+  --accent:        #C49A3C;
+  --accent-hover:  #E8B84B;
 
   /* Text */
-  --text-primary:   #111827;  /* gray-900 */
-  --text-secondary: #6b7280;  /* gray-500 */
-  --text-muted:     #9ca3af;  /* gray-400 */
+  --text-primary:   #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.6);
+  --text-muted:     rgba(255, 255, 255, 0.4);
 
   /* Borders */
-  --border:        #e5e7eb;   /* gray-200 */
-  --border-light:  #f3f4f6;   /* gray-100 */
+  --border:        rgba(196, 154, 60, 0.15);
+  --border-light:  rgba(255, 255, 255, 0.06);
 
-  /* Legacy compat (remove when all pages migrated) */
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Legacy compat */
+  --background: #0f172a;
+  --foreground: #ffffff;
 }
 
 @theme inline {

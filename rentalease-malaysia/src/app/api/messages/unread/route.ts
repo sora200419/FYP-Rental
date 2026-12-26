@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 
 // GET /api/messages/unread
 // Returns the count of unread messages for the current user.
-// Designed to be called frequently (on page load / polling) so it's
-// intentionally minimal — just a number, nothing else.
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ count: 0 });
+  const auth = await requireActiveSession();
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const count = await prisma.message.count({
     where: {
@@ -18,5 +16,8 @@ export async function GET() {
     },
   });
 
-  return NextResponse.json({ count });
+  return NextResponse.json(
+    { count },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
 }

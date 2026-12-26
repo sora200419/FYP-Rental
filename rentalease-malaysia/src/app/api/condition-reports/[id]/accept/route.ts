@@ -1,18 +1,21 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { createNotification } from '@/lib/notifications';
 import { getTenantConditionsHref } from '@/lib/conditionReports';
-import { canReviewConditionReport } from '@/lib/conditionReportWorkflow';
+import {
+  canReviewConditionReport,
+  CONDITION_REPORT_COUNTER_REVIEW_STATUS,
+  CONDITION_REPORT_INITIAL_REVIEW_STATUSES,
+} from '@/lib/conditionReportWorkflow';
 
 export async function PATCH(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
@@ -64,9 +67,20 @@ export async function PATCH(
       { status: 422 },
     );
 
+  const isCounterEvidenceReview =
+    report.status === CONDITION_REPORT_COUNTER_REVIEW_STATUS;
   const now = new Date();
-  await prisma.conditionReport.update({
-    where: { id },
+  const updated = await prisma.conditionReport.updateMany({
+    where: isCounterEvidenceReview
+      ? {
+          id,
+          status: CONDITION_REPORT_COUNTER_REVIEW_STATUS,
+          reviewedById: report.reviewedById,
+        }
+      : {
+          id,
+          status: { in: [...CONDITION_REPORT_INITIAL_REVIEW_STATUSES] },
+        },
     data: {
       status: 'ACCEPTED',
       reviewDecision: 'ACCEPTED',
@@ -77,13 +91,19 @@ export async function PATCH(
     },
   });
 
+  if (updated.count === 0) {
+    return NextResponse.json(
+      { error: 'This report is no longer awaiting your review.' },
+      { status: 409 },
+    );
+  }
+
   const reportTypeLabel =
     report.type === 'MOVE_IN'
       ? 'Move-in'
       : report.type === 'MOVE_OUT'
         ? 'Move-out'
         : 'Inspection';
-  const isCounterEvidenceReview = report.status === 'COUNTER_EVIDENCE_ADDED';
   const notificationRecipientId =
     isCounterEvidenceReview && report.reviewedById
       ? report.reviewedById

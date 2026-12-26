@@ -43,9 +43,16 @@ export async function POST(req: Request) {
   const tokenHash = hashResetToken(token);
   const record = await prisma.passwordResetToken.findUnique({
     where: { token: tokenHash },
+    include: { user: { select: { deletedAt: true, isSuspended: true } } },
   });
 
-  if (!record || record.usedAt || record.expiresAt < new Date()) {
+  if (
+    !record ||
+    record.usedAt ||
+    record.expiresAt < new Date() ||
+    record.user.deletedAt ||
+    record.user.isSuspended
+  ) {
     return NextResponse.json(
       { error: 'This reset link is invalid or has expired' },
       { status: 400 },
@@ -55,10 +62,9 @@ export async function POST(req: Request) {
   const hashed = await bcrypt.hash(password, 12);
   const now = new Date();
 
-  // Claim the token and change the password in one transaction. The claim is
-  // conditional on usedAt still being null, so two concurrent requests with
-  // the same link cannot both succeed. Bumping passwordChangedAt invalidates
-  // every JWT issued before the reset (see the jwt() callback in lib/auth.ts).
+  // Claim the token and change the password in one transaction. Guarding on
+  // deletedAt/isSuspended prevents resetting an account suspended or removed
+  // between the check above and the write.
   const claimed = await prisma.$transaction(async (tx) => {
     const claim = await tx.passwordResetToken.updateMany({
       where: { id: record.id, usedAt: null, expiresAt: { gt: now } },
@@ -66,15 +72,20 @@ export async function POST(req: Request) {
     });
     if (claim.count !== 1) return false;
 
-    await tx.user.update({
-      where: { id: record.userId },
+    const updatedUser = await tx.user.updateMany({
+      where: { id: record.userId, deletedAt: null, isSuspended: false },
       data: { password: hashed, passwordChangedAt: now },
     });
-    // Any other outstanding links for this account are now pointless.
+    if (updatedUser.count !== 1) {
+      throw new Error('USER_INACTIVE');
+    }
     await tx.passwordResetToken.deleteMany({
       where: { userId: record.userId, usedAt: null },
     });
     return true;
+  }).catch((err: unknown) => {
+    if (err instanceof Error && err.message === 'USER_INACTIVE') return false;
+    throw err;
   });
 
   if (!claimed) {

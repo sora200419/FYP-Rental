@@ -2,11 +2,13 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { safeParseJson } from '@/lib/safeJson';
+import { useToast } from './ToastProvider';
 
 interface Proof {
   id: string;
   imageUrl: string;
+  isPdf?: boolean;
   createdAt: Date;
 }
 
@@ -26,6 +28,7 @@ export default function PaymentVerificationCard({
   proofs,
 }: Props) {
   const router = useRouter();
+  const toast = useToast();
   const [mode, setMode] = useState<'idle' | 'rejecting'>('idle');
   const [rejectReason, setRejectReason] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -48,16 +51,25 @@ export default function PaymentVerificationCard({
         body: JSON.stringify(body),
       });
 
-      const result = await response.json();
+      const result = await safeParseJson<{ error?: string }>(response);
 
       if (!response.ok) {
-        setError(result.error ?? 'Something went wrong.');
+        const msg = result?.error ?? 'Something went wrong.';
+        setError(msg);
+        toast.error(msg);
         return;
       }
 
+      toast.success(
+        action === 'approve'
+          ? 'Payment verified as paid.'
+          : 'Payment proof rejected.',
+      );
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
@@ -98,15 +110,26 @@ export default function PaymentVerificationCard({
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`View payment proof ${index + 1}`}
-              className={index === 0 ? 'sm:col-span-2' : ''}
+              className={`block overflow-hidden rounded-lg border border-[rgba(196,154,60,0.15)] hover:opacity-85 transition-opacity ${
+                index === 0 ? 'sm:col-span-2' : ''
+              }`}
             >
-              <Image
-                src={proof.imageUrl}
-                alt={`Payment proof ${index + 1}`}
-                width={index === 0 ? 800 : 400}
-                height={index === 0 ? 224 : 128}
-                className={`w-full rounded-lg object-cover ${index === 0 ? 'h-56' : 'h-32'}`}
-              />
+              {proof.isPdf ? (
+                <div
+                  className={`flex w-full items-center justify-center bg-white/[0.04] text-sm font-semibold text-[#C49A3C] ${
+                    index === 0 ? 'h-56' : 'h-32'
+                  }`}
+                >
+                  Open PDF payment proof
+                </div>
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={proof.imageUrl}
+                  alt={`Payment proof ${index + 1}`}
+                  className={`w-full object-cover ${index === 0 ? 'h-56' : 'h-32'}`}
+                />
+              )}
             </a>
           ))}
         </div>
@@ -116,13 +139,15 @@ export default function PaymentVerificationCard({
       {status === 'UNDER_REVIEW' && mode === 'idle' && (
         <div className="flex gap-2">
           <button
-            onClick={() => handleVerify('approve')}
+            type="button"
+            onClick={() => void handleVerify('approve')}
             disabled={isLoading}
             className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
           >
             {isLoading ? 'Processing…' : 'Approve'}
           </button>
           <button
+            type="button"
             onClick={() => setMode('rejecting')}
             disabled={isLoading}
             className="flex-1 border border-[rgba(248,113,113,0.25)] text-[#f87171] hover:bg-[rgba(248,113,113,0.08)] disabled:opacity-50 text-sm font-semibold py-2 rounded-lg transition-colors"
@@ -144,6 +169,7 @@ export default function PaymentVerificationCard({
           />
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={() => {
                 setMode('idle');
                 setRejectReason('');
@@ -154,7 +180,8 @@ export default function PaymentVerificationCard({
               Cancel
             </button>
             <button
-              onClick={() => handleVerify('reject')}
+              type="button"
+              onClick={() => void handleVerify('reject')}
               disabled={isLoading || rejectReason.trim().length < 10}
               className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
             >

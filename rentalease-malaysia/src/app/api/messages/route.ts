@@ -1,22 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
+import { requireActiveSession } from '@/lib/authz';
+import { enforceLimit, messageRateLimit } from '@/lib/ratelimit';
+
+const DEFAULT_PAGE_LIMIT = 100;
+const MAX_PAGE_LIMIT = 200;
 
 export async function GET(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const tenancyId = request.nextUrl.searchParams.get('tenancyId');
-  if (!tenancyId)
+  if (!tenancyId) {
     return NextResponse.json(
       { error: 'tenancyId is required' },
       { status: 400 },
     );
+  }
 
-  // Landlord ownership now goes through room → property → landlordId
+  const rawLimit = Number(request.nextUrl.searchParams.get('limit'));
+  const limit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(MAX_PAGE_LIMIT, Math.floor(rawLimit))
+      : DEFAULT_PAGE_LIMIT;
+  const before = request.nextUrl.searchParams.get('before');
+
+  // Landlord ownership goes through room → property → landlordId
   const tenancy = await prisma.tenancy.findFirst({
     where: {
       id: tenancyId,
@@ -25,46 +36,136 @@ export async function GET(request: NextRequest) {
         { room: { property: { landlordId: session.user.id } } },
       ],
     },
+    select: { id: true },
   });
 
-  if (!tenancy)
+  if (!tenancy) {
     return NextResponse.json(
       { error: 'Tenancy not found or access denied' },
       { status: 404 },
     );
+  }
 
-  const [messages] = await Promise.all([
-    prisma.message.findMany({
-      where: { tenancyId },
-      include: {
-        sender: { select: { id: true, name: true, role: true } },
-      },
-      orderBy: { createdAt: 'asc' },
-    }),
-    prisma.message.updateMany({
-      where: { tenancyId, receiverId: session.user.id, read: false },
-      data: { read: true },
-    }),
-  ]);
+  if (before) {
+    const cursorRow = await prisma.message.findFirst({
+      where: { id: before, tenancyId },
+      select: { id: true },
+    });
+    if (!cursorRow) {
+      return NextResponse.json({ error: 'Invalid cursor' }, { status: 400 });
+    }
+  }
 
-  return NextResponse.json({ messages });
+  const rows = await prisma.message.findMany({
+    where: { tenancyId },
+    include: {
+      sender: { select: { id: true, name: true, role: true } },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: limit + 1,
+    ...(before ? { cursor: { id: before }, skip: 1 } : {}),
+  });
+
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const messages = page.reverse();
+  const nextBefore = hasMore ? messages[0].id : null;
+
+  return NextResponse.json(
+    { messages, hasMore, nextBefore },
+    { headers: { 'Cache-Control': 'private, no-store' } },
+  );
+}
+
+const markReadSchema = z.object({
+  tenancyId: z.string().min(1),
+});
+
+export async function PATCH(request: NextRequest) {
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const parsed = markReadSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0].message },
+      { status: 400 },
+    );
+  }
+
+  const { tenancyId } = parsed.data;
+  const tenancy = await prisma.tenancy.findFirst({
+    where: {
+      id: tenancyId,
+      OR: [
+        { tenantId: session.user.id },
+        { room: { property: { landlordId: session.user.id } } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  if (!tenancy) {
+    return NextResponse.json(
+      { error: 'Tenancy not found or access denied' },
+      { status: 404 },
+    );
+  }
+
+  const result = await prisma.message.updateMany({
+    where: { tenancyId, receiverId: session.user.id, read: false },
+    data: { read: true },
+  });
+
+  return NextResponse.json({ ok: true, updated: result.count });
 }
 
 const sendSchema = z.object({
   tenancyId: z.string().min(1),
-  content: z.string().min(1, 'Message cannot be empty').max(2000),
+  content: z.string().trim().min(1, 'Message cannot be empty').max(2000),
 });
 
 export async function POST(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
+
+  const rate = await enforceLimit(
+    messageRateLimit,
+    session.user.id,
+    'You are sending messages too quickly. Please wait a moment.',
+  );
+  if (!rate.allowed) {
+    return NextResponse.json({ error: rate.message }, { status: 429 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  const parsed = sendSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0].message },
+      { status: 400 },
+    );
+  }
 
   try {
-    const body = await request.json();
-    const { tenancyId, content } = sendSchema.parse(body);
+    const { tenancyId, content } = parsed.data;
 
-    // The landlordId now lives at tenancy.room.property.landlordId
+    // The landlordId lives at tenancy.room.property.landlordId
     const tenancy = await prisma.tenancy.findFirst({
       where: {
         id: tenancyId,
@@ -82,14 +183,14 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    if (!tenancy)
+    if (!tenancy) {
       return NextResponse.json(
         { error: 'Tenancy not found or access denied' },
         { status: 404 },
       );
+    }
 
     const landlordId = tenancy.room.property.landlordId;
-
     const receiverId =
       session.user.id === tenancy.tenantId ? landlordId : tenancy.tenantId;
 
@@ -108,11 +209,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ message }, { status: 201 });
   } catch (error) {
-    if (error instanceof z.ZodError)
-      return NextResponse.json(
-        { error: error.issues[0].message },
-        { status: 400 },
-      );
     console.error('Send message error:', error);
     return NextResponse.json(
       { error: 'Failed to send message' },

@@ -1,27 +1,46 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { createNotification } from '@/lib/notifications';
 import { getTenantConditionsHref } from '@/lib/conditionReports';
-import { getCounterEvidenceNextStatus } from '@/lib/conditionReportWorkflow';
+import {
+  CONDITION_REPORT_INITIAL_REVIEW_STATUSES,
+  getCounterEvidenceNextStatus,
+  getReviewNotificationRecipient,
+} from '@/lib/conditionReportWorkflow';
+
+const MAX_NOTE_LENGTH = 2000;
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id)
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
-  let body: { counterNote?: string };
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
-  const { counterNote } = body;
+  if (!body || typeof body !== 'object') {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+  }
+
+  const { counterNote: noteRaw } = body as { counterNote?: unknown };
+  if (noteRaw !== undefined && noteRaw !== null && typeof noteRaw !== 'string') {
+    return NextResponse.json({ error: 'counterNote must be text.' }, { status: 400 });
+  }
+  const counterNote = typeof noteRaw === 'string' ? noteRaw.trim() : '';
+  if (counterNote.length > MAX_NOTE_LENGTH) {
+    return NextResponse.json(
+      { error: `counterNote must be at most ${MAX_NOTE_LENGTH} characters.` },
+      { status: 400 },
+    );
+  }
 
   const report = await prisma.conditionReport.findUnique({
     where: { id },
@@ -58,8 +77,8 @@ export async function PATCH(
     );
 
   if (
-    !['SUBMITTED', 'PENDING_REVIEW', 'COUNTER_EVIDENCE_ADDED'].includes(
-      report.status,
+    !CONDITION_REPORT_INITIAL_REVIEW_STATUSES.includes(
+      report.status as (typeof CONDITION_REPORT_INITIAL_REVIEW_STATUSES)[number],
     )
   )
     return NextResponse.json(
@@ -71,8 +90,7 @@ export async function PATCH(
     where: { reportId: id, uploadedById: session.user.id },
   });
 
-  const hasNote =
-    typeof counterNote === 'string' && counterNote.trim().length > 0;
+  const hasNote = counterNote.length > 0;
 
   if (!hasNote && counterPhotoCount === 0)
     return NextResponse.json(
@@ -83,16 +101,26 @@ export async function PATCH(
       { status: 422 },
     );
 
-  await prisma.conditionReport.update({
-    where: { id },
+  const updated = await prisma.conditionReport.updateMany({
+    where: {
+      id,
+      status: { in: [...CONDITION_REPORT_INITIAL_REVIEW_STATUSES] },
+    },
     data: {
       status: getCounterEvidenceNextStatus(),
       reviewDecision: 'COUNTER_EVIDENCE_ADDED',
       reviewedAt: new Date(),
       reviewedById: session.user.id,
-      counterNote: hasNote ? counterNote.trim() : null,
+      counterNote: hasNote ? counterNote : null,
     },
   });
+
+  if (updated.count === 0) {
+    return NextResponse.json(
+      { error: 'Counter evidence has already been submitted or report status changed.' },
+      { status: 409 },
+    );
+  }
 
   const reportTypeLabel =
     report.type === 'MOVE_IN'
@@ -100,15 +128,19 @@ export async function PATCH(
       : report.type === 'MOVE_OUT'
         ? 'Move-out'
         : 'Inspection';
-  const creatorRole =
-    report.createdBy.role === 'LANDLORD' ? 'landlord' : 'tenant';
+  const recipientId = getReviewNotificationRecipient({
+    creatorId: session.user.id,
+    landlordId,
+    tenantId,
+  });
+  const recipientIsLandlord = recipientId === landlordId;
 
   await createNotification(
-    report.createdBy.id,
+    recipientId,
     'CONDITION_REPORT_COUNTER_EVIDENCE',
     `Counter evidence added to ${reportTypeLabel.toLowerCase()} condition report`,
     `${session.user.name ?? 'The other party'} added counter evidence. Please review and respond.`,
-    creatorRole === 'landlord'
+    recipientIsLandlord
       ? `/dashboard/landlord/tenancies/${report.tenancyId}/conditions`
       : getTenantConditionsHref(report.tenancyId),
   );

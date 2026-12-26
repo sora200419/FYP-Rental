@@ -1,11 +1,11 @@
 /**
  * Creates the platform admin account from ADMIN_EMAIL / ADMIN_PASSWORD /
- * ADMIN_NAME if it does not exist yet. Runs as part of `npm run build`, after
- * migrations, and can be run on demand:
+ * ADMIN_NAME if it does not exist yet. Run as part of `npm run deploy:migrate`
+ * (after `prisma migrate deploy`) or on demand:
  *
  *   npm run admin:bootstrap
  *
- * Never fails the build: problems are reported and the build continues.
+ * Never fails the deploy helper: problems are reported and execution continues.
  */
 import { ensureAdminBootstrap } from '../src/lib/admin/bootstrap';
 import { prisma } from '../src/lib/prisma';

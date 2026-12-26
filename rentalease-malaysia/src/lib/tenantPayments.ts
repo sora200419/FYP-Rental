@@ -43,7 +43,22 @@ export function buildTenantPaymentsTenancyQuery(tenantId: string) {
     include: {
       room: {
         include: {
-          property: { select: { address: true, city: true } },
+          property: {
+            select: {
+              address: true,
+              city: true,
+              landlord: {
+                select: {
+                  id: true,
+                  name: true,
+                  bankName: true,
+                  bankAccountNo: true,
+                  bankAccountHolder: true,
+                  duitNowQrUrl: true,
+                },
+              },
+            },
+          },
         },
       },
       rentPayments: {
@@ -72,8 +87,8 @@ export function getTenantPaymentStats(tenancies: TenancyPaymentsLike[]) {
 
   return {
     total: payments.length,
-    paid: payments.filter((status) => status === 'PAID' || status === 'WAIVED')
-      .length,
+    paid: payments.filter((status) => status === 'PAID').length,
+    waived: payments.filter((status) => status === 'WAIVED').length,
     pending: payments.filter(
       (status) => status === 'PENDING' || status === 'LATE',
     ).length,

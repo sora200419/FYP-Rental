@@ -23,7 +23,7 @@ export default async function TenantMessagesPage({
   const tenancies = await prisma.tenancy.findMany({
     where: {
       tenantId: session.user.id,
-      status: { in: ['PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] },
+      status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] },
     },
     select: {
       id: true,

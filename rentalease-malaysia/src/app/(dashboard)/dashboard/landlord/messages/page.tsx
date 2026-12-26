@@ -4,9 +4,15 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import LandlordMessagesClient from '@/components/ui/LandlordMessagesClient';
 
-export default async function LandlordMessagesPage() {
+export default async function LandlordMessagesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tenancyId?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+
+  const { tenancyId } = await searchParams;
 
   // Fetch all tenancies with message metadata.
   // The unread count per tenancy tells which conversations have
@@ -23,10 +29,12 @@ export default async function LandlordMessagesPage() {
         },
       },
       tenant: { select: { name: true } },
-      // Count unread messages for this landlord in each tenancy
-      messages: {
-        where: { receiverId: session.user.id, read: false },
-        select: { id: true },
+      _count: {
+        select: {
+          messages: {
+            where: { receiverId: session.user.id, read: false },
+          },
+        },
       },
     },
     orderBy: { createdAt: 'desc' },
@@ -38,7 +46,7 @@ export default async function LandlordMessagesPage() {
     propertyAddress: t.room.property.address,
     propertyCity: t.room.property.city,
     tenantName: t.tenant.name,
-    unreadCount: t.messages.length,
+    unreadCount: t._count.messages,
     status: t.status,
   }));
 
@@ -67,6 +75,7 @@ export default async function LandlordMessagesPage() {
         <LandlordMessagesClient
           tenancies={tenancyList}
           currentUserId={session.user.id}
+          initialSelectedId={tenancyId}
         />
       )}
     </div>

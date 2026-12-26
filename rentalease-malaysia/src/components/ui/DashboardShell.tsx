@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import Sidebar, { MobileSidebarDrawer, MenuToggleButton } from './Sidebar';
 import { NotificationBell } from './NotificationBell';
 import { NotificationDropdown } from './NotificationDropdown';
 import Link from 'next/link';
 import { useT } from '@/components/providers/LanguageProvider';
+import { safeParseJson } from '@/lib/safeJson';
 
 export default function DashboardShell({ children }: { children: React.ReactNode }) {
   const { data: session } = useSession();
@@ -14,27 +15,74 @@ export default function DashboardShell({ children }: { children: React.ReactNode
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [unreadCounts, setUnreadCounts] = useState({ messageCount: 0, notificationCount: 0 });
+  const bellTriggerRef = useRef<HTMLDivElement>(null);
 
+  const userId = session?.user?.id;
   const role = session?.user?.role;
 
-  const fetchUnreadCounts = useCallback(() => {
-    fetch('/api/unread-counts')
-      .then((r) => r.json())
-      .then((data) =>
+  const fetchUnreadCounts = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const r = await fetch('/api/unread-counts', { cache: 'no-store' });
+      if (!r.ok) return;
+      const data = await safeParseJson<{ messageCount?: number; notificationCount?: number }>(r);
+      if (!data) return;
+      setUnreadCounts({
+        messageCount: data.messageCount || 0,
+        notificationCount: data.notificationCount || 0,
+      });
+    } catch {
+      // Ignore transient polling failures
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    const controller = new AbortController();
+
+    async function loadInitial() {
+      try {
+        const r = await fetch('/api/unread-counts', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!r.ok || cancelled) return;
+        const data = await safeParseJson<{ messageCount?: number; notificationCount?: number }>(r);
+        if (!data || cancelled) return;
         setUnreadCounts({
           messageCount: data.messageCount || 0,
           notificationCount: data.notificationCount || 0,
-        }),
-      )
-      .catch(() => {});
-  }, []);
+        });
+      } catch {
+        // Ignore transient polling failures or aborts
+      }
+    }
 
-  useEffect(() => {
-    if (!session?.user) return;
-    fetchUnreadCounts();
-    const interval = setInterval(fetchUnreadCounts, 30000);
-    return () => clearInterval(interval);
-  }, [session?.user, fetchUnreadCounts]);
+    void loadInitial();
+
+    const interval = setInterval(() => {
+      if (!document.hidden) void fetchUnreadCounts();
+    }, 30_000);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) void fetchUnreadCounts();
+    };
+    const onUnreadChanged = () => {
+      void fetchUnreadCounts();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('rentalease:unread-changed', onUnreadChanged);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('rentalease:unread-changed', onUnreadChanged);
+    };
+  }, [userId, fetchUnreadCounts]);
 
   const messagesHref =
     role === 'LANDLORD' ? '/dashboard/landlord/messages' : '/dashboard/tenant/messages';
@@ -81,14 +129,18 @@ export default function DashboardShell({ children }: { children: React.ReactNode
 
           {/* Notification bell */}
           <div className="relative">
-            <NotificationBell
-              count={unreadCounts.notificationCount}
-              onClick={() => setNotificationOpen((v) => !v)}
-            />
+            <div ref={bellTriggerRef}>
+              <NotificationBell
+                count={unreadCounts.notificationCount}
+                onClick={() => setNotificationOpen((v) => !v)}
+              />
+            </div>
             <NotificationDropdown
               open={notificationOpen}
               onClose={() => setNotificationOpen(false)}
-              onCountChanged={fetchUnreadCounts}
+              onCountChanged={() => void fetchUnreadCounts()}
+              unreadCount={unreadCounts.notificationCount}
+              triggerRef={bellTriggerRef}
             />
           </div>
         </header>

@@ -1,8 +1,11 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
+import type { TenancyStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
+import PaginationNav from '@/components/ui/PaginationNav';
+import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 
 const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
 
@@ -14,12 +17,51 @@ const STATUS_PILL: Record<string, string> = {
   TERMINATED: `${PILL_BASE} bg-[rgba(248,113,113,0.12)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.3)] ring-inset`,
 };
 
-export default async function LandlordTenanciesPage() {
+const VALID_STATUSES: readonly TenancyStatus[] = [
+  'INVITED',
+  'PENDING',
+  'ACTIVE',
+  'EXPIRED',
+  'TERMINATED',
+];
+
+const STATUS_TABS: Array<{ value: string; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'INVITED', label: 'Invited' },
+  { value: 'PENDING', label: 'Pending' },
+  { value: 'ACTIVE', label: 'Active' },
+  { value: 'EXPIRED', label: 'Expired' },
+  { value: 'TERMINATED', label: 'Terminated' },
+];
+
+export default async function LandlordTenanciesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string; status?: string }>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
 
+  const params = await searchParams;
+  const safeStatus = VALID_STATUSES.find((s) => s === params.status) ?? null;
+  const statusFilter = safeStatus ?? 'all';
+  const requestedPage = parsePageParam(params.page);
+  const pageSize = 20;
+
+  const where = {
+    room: { property: { landlordId: session.user.id } },
+    ...(safeStatus ? { status: safeStatus } : {}),
+  };
+
+  const total = await prisma.tenancy.count({ where });
+  const pagination = buildPaginationMeta({
+    total,
+    page: requestedPage,
+    pageSize,
+  });
+
   const tenancies = await prisma.tenancy.findMany({
-    where: { room: { property: { landlordId: session.user.id } } },
+    where,
     include: {
       room: {
         include: {
@@ -30,26 +72,53 @@ export default async function LandlordTenanciesPage() {
       agreement: { select: { status: true } },
     },
     orderBy: { createdAt: 'desc' },
+    skip: pagination.skip,
+    take: pagination.pageSize,
   });
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h1 className="text-2xl font-bold text-white">Tenancies</h1>
           <p className="text-sm text-white/50 mt-1">
-            {tenancies.length} {tenancies.length === 1 ? 'tenancy' : 'tenancies'} across all properties
+            {total} {total === 1 ? 'tenancy' : 'tenancies'}{' '}
+            {safeStatus ? `with status ${safeStatus.toLowerCase()}` : 'across all properties'}
           </p>
         </div>
         <Link
           href="/dashboard/landlord/properties"
-          className="inline-flex items-center gap-2 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-white text-sm font-medium px-4 py-2.5 rounded-lg transition-colors"
+          className="inline-flex items-center gap-2 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] text-sm font-semibold px-4 py-2.5 rounded-lg transition-opacity"
         >
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
           New Tenancy
         </Link>
+      </div>
+
+      {/* Status filter pills */}
+      <div className="mb-5 flex flex-wrap gap-2">
+        {STATUS_TABS.map((tab) => {
+          const active = statusFilter === tab.value;
+          const href =
+            tab.value === 'all'
+              ? '/dashboard/landlord/tenancies'
+              : `/dashboard/landlord/tenancies?status=${tab.value}`;
+          return (
+            <Link
+              key={tab.value}
+              href={href}
+              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                active
+                  ? 'border-[#C49A3C] bg-[rgba(196,154,60,0.16)] text-[#E8B84B]'
+                  : 'border-white/10 bg-[#1C2740] text-white/60 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </Link>
+          );
+        })}
       </div>
 
       {tenancies.length === 0 ? (
@@ -60,15 +129,19 @@ export default async function LandlordTenanciesPage() {
                 d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
             </svg>
           </div>
-          <p className="text-white/70 font-semibold text-base">No tenancies yet</p>
+          <p className="text-white/70 font-semibold text-base">
+            {safeStatus ? 'No matching tenancies' : 'No tenancies yet'}
+          </p>
           <p className="text-sm text-white/40 mt-1 mb-6">
-            Go to a property, add rooms, then create a tenancy from a vacant room.
+            {safeStatus
+              ? 'Try switching to another status filter.'
+              : 'Go to a property, add rooms, then create a tenancy from a vacant room.'}
           </p>
           <Link
-            href="/dashboard/landlord/properties"
-            className="inline-flex items-center gap-2 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-white text-sm font-medium px-4 py-2.5 rounded-lg transition-colors"
+            href={safeStatus ? '/dashboard/landlord/tenancies' : '/dashboard/landlord/properties'}
+            className="inline-flex items-center gap-2 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] text-sm font-semibold px-4 py-2.5 rounded-lg transition-opacity"
           >
-            Go to Properties
+            {safeStatus ? 'Show All Tenancies' : 'Go to Properties'}
           </Link>
         </div>
       ) : (
@@ -125,6 +198,15 @@ export default async function LandlordTenanciesPage() {
           })}
         </div>
       )}
+
+      <PaginationNav
+        basePath="/dashboard/landlord/tenancies"
+        params={safeStatus ? { status: safeStatus } : {}}
+        page={pagination.page}
+        totalPages={pagination.totalPages}
+        total={pagination.total}
+        itemLabel="tenancies"
+      />
     </div>
   );
 }

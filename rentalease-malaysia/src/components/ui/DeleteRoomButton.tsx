@@ -2,6 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ConfirmModal } from './ConfirmModal';
+import { useToast } from './ToastProvider';
+import { safeParseJson } from '@/lib/safeJson';
 
 interface Props {
   roomId: string;
@@ -10,23 +13,30 @@ interface Props {
 
 export default function DeleteRoomButton({ roomId, roomLabel }: Props) {
   const router = useRouter();
+  const toast = useToast();
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleDelete = async () => {
-    if (!confirm(`Delete "${roomLabel}"? This cannot be undone.`)) return;
     setIsDeleting(true);
     setError(null);
     try {
       const res = await fetch(`/api/rooms/${roomId}`, { method: 'DELETE' });
-      const data = await res.json().catch(() => null);
+      const data = await safeParseJson<{ error?: string }>(res);
       if (!res.ok) {
-        setError(data?.error ?? 'Failed to delete room');
+        const msg = data?.error ?? 'Failed to delete room.';
+        setError(msg);
+        toast.error(msg);
         return;
       }
+      setConfirmOpen(false);
+      toast.success(`"${roomLabel}" deleted.`);
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      const msg = 'Network error. Please try again.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setIsDeleting(false);
     }
@@ -35,13 +45,24 @@ export default function DeleteRoomButton({ roomId, roomLabel }: Props) {
   return (
     <div>
       <button
-        onClick={handleDelete}
+        type="button"
+        onClick={() => setConfirmOpen(true)}
         disabled={isDeleting}
-        className="text-xs text-red-400 hover:text-red-600 font-medium disabled:opacity-40 transition-colors"
+        className="text-xs text-[#f87171] hover:text-[#fca5a5] font-medium disabled:opacity-40 transition-colors"
       >
         {isDeleting ? 'Deleting…' : 'Delete Room'}
       </button>
-      {error && <p className="text-red-500 text-xs mt-1">{error}</p>}
+      {error && <p className="text-[#f87171] text-xs mt-1">{error}</p>}
+      <ConfirmModal
+        open={confirmOpen}
+        title="Delete room?"
+        description={`Delete "${roomLabel}"? This action cannot be undone.`}
+        confirmLabel="Delete Room"
+        tone="danger"
+        busy={isDeleting}
+        onConfirm={() => void handleDelete()}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </div>
   );
 }

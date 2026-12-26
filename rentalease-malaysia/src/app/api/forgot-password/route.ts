@@ -1,24 +1,43 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendPasswordResetEmail } from '@/lib/email';
-import { forgotPasswordRateLimit, enforceLimit } from '@/lib/ratelimit';
+import {
+  forgotPasswordIpRateLimit,
+  forgotPasswordRateLimit,
+  enforceLimit,
+} from '@/lib/ratelimit';
 import crypto from 'crypto';
+import { z } from 'zod';
 import { hashResetToken } from '@/lib/resetToken';
+import { normalizeEmail } from '@/lib/emailAddress';
+import { extractClientIp } from '@/lib/requestIp';
+
+const bodySchema = z.object({
+  email: z.string().trim().max(254, 'Email is too long').pipe(z.email('Invalid email address')),
+});
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const email = body?.email;
-
-  if (!email || typeof email !== 'string') {
-    return NextResponse.json({ error: 'Email is required' }, { status: 400 });
+  const ip = extractClientIp(req.headers) ?? 'unknown';
+  const ipLimit = await enforceLimit(
+    forgotPasswordIpRateLimit,
+    ip,
+    'Too many reset requests. Please wait 15 minutes before trying again.',
+  );
+  if (!ipLimit.allowed) {
+    return NextResponse.json({ error: ipLimit.message }, { status: 429 });
   }
 
-  const normalisedEmail = email.toLowerCase().trim();
+  const body = await req.json().catch(() => null);
+  const parsed = bodySchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? 'Email is required' },
+      { status: 400 },
+    );
+  }
 
-  // Rate limit by email — caps both the email-bombing surface (your Resend
-  // bill) and the timing-based account-enumeration surface (an attacker can't
-  // probe 10,000 emails per second to see which ones take longer because they
-  // exist in the DB).
+  const normalisedEmail = normalizeEmail(parsed.data.email);
+
   const { allowed, message } = await enforceLimit(
     forgotPasswordRateLimit,
     normalisedEmail,
@@ -36,24 +55,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: true });
   }
 
-  // Invalidate any previous unused tokens for this user
-  await prisma.passwordResetToken.deleteMany({
-    where: { userId: user.id, usedAt: null },
-  });
-
-  // Generate a 32-byte random token (256 bits of entropy). The RAW token goes
-  // in the email URL; only its SHA-256 hash is stored in the DB. See
-  // hashResetToken() above for rationale.
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashResetToken(rawToken);
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 
-  await prisma.passwordResetToken.create({
-    data: { token: tokenHash, userId: user.id, expiresAt },
-  });
+  await prisma.$transaction([
+    prisma.passwordResetToken.deleteMany({
+      where: { userId: user.id, usedAt: null },
+    }),
+    prisma.passwordResetToken.create({
+      data: { token: tokenHash, userId: user.id, expiresAt },
+    }),
+  ]);
 
-  const resetUrl = `${process.env.NEXTAUTH_URL}/reset-password?token=${rawToken}`;
-  await sendPasswordResetEmail(user.email, resetUrl);
+  const baseUrl = process.env.NEXTAUTH_URL?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    console.error('[forgot-password] NEXTAUTH_URL is not configured; cannot send reset link.');
+    return NextResponse.json({ success: true });
+  }
+
+  const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
+  after(async () => {
+    await sendPasswordResetEmail(user.email, resetUrl).catch((err) =>
+      console.error('[forgot-password] email send failed:', err),
+    );
+  });
 
   return NextResponse.json({ success: true });
 }

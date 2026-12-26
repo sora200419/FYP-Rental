@@ -6,8 +6,7 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   // Type-aware pass: catches un-awaited promises (fire-and-forget calls that
-  // silently drop errors). Kept as a warning so editors flag them without
-  // breaking the build; flip to "error" once the backlog is zero.
+  // silently drop errors). Enforced as an error now that the backlog is zero.
   // Scoped to TypeScript sources — the .mjs config files are not part of the
   // TypeScript project and would fail the project-service lookup.
   {
@@ -19,7 +18,7 @@ const eslintConfig = defineConfig([
       },
     },
     rules: {
-      "@typescript-eslint/no-floating-promises": "warn",
+      "@typescript-eslint/no-floating-promises": "error",
     },
   },
   globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),

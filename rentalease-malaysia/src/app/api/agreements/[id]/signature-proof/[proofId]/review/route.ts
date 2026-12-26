@@ -1,22 +1,20 @@
-import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { buildAgreementEvent } from '@/lib/agreements/history';
 import { buildRentScheduleEntries } from '@/lib/payments';
-import { sendAgreementSignedEmail } from '@/lib/email';
+import { sendAgreementApprovedToTenantEmail, sendAgreementSignedEmail } from '@/lib/email';
 import { getTenancyStatusAfterAgreementSignatureApproval } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { requireActiveSession } from '@/lib/authz';
 
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string; proofId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id, proofId } = await params;
   let body: { action: 'APPROVE' | 'REJECT'; rejectionReason?: string };
@@ -36,7 +34,7 @@ export async function PATCH(
     include: {
       tenancy: {
         include: {
-          tenant: { select: { id: true, name: true } },
+          tenant: { select: { id: true, name: true, email: true } },
           room: {
             include: {
               property: { select: { landlordId: true, address: true } },
@@ -91,17 +89,28 @@ export async function PATCH(
       );
     }
 
-    await prisma.$transaction([
-      prisma.agreementSignatureProof.update({
-        where: { id: proofId },
+    const rejected = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${id} FOR UPDATE`;
+      const freshAgreement = await tx.agreement.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (!freshAgreement || freshAgreement.status !== 'PENDING_SIGNATURE_PROOF') {
+        return false;
+      }
+
+      const updated = await tx.agreementSignatureProof.updateMany({
+        where: { id: proofId, agreementId: id, status: 'UNDER_REVIEW' },
         data: {
           status: 'REJECTED',
           rejectionReason: trimmedReason,
           reviewedById: session.user.id,
           reviewedAt: new Date(),
         },
-      }),
-      prisma.agreementEvent.create({
+      });
+      if (updated.count === 0) return false;
+
+      await tx.agreementEvent.create({
         data: buildAgreementEvent({
           agreementId: id,
           type: 'SIGNATURE_PROOF_REJECTED',
@@ -109,8 +118,16 @@ export async function PATCH(
           actorUserId: session.user.id,
           summary: 'Landlord rejected the signed hard-copy proof and requested a re-upload.',
         }),
-      }),
-    ]);
+      });
+      return true;
+    });
+
+    if (!rejected) {
+      return NextResponse.json(
+        { error: 'This signature proof is no longer under review.' },
+        { status: 409 },
+      );
+    }
 
     await createNotification(
       agreement.tenancy.tenantId,
@@ -123,20 +140,53 @@ export async function PATCH(
     return NextResponse.json({ ok: true, status: 'PENDING_SIGNATURE_PROOF' });
   }
 
-  const scheduledPayments = buildRentScheduleEntries(
-    agreement.tenancyId,
-    new Date(agreement.tenancy.startDate),
-    new Date(agreement.tenancy.endDate),
-    agreement.tenancy.monthlyRent,
-    agreement.tenancy.agreementPreferences?.rentDueDay ?? null,
-  );
-  const nextTenancyStatus = getTenancyStatusAfterAgreementSignatureApproval({
-    currentTenancyStatus: agreement.tenancy.status,
-    depositStatus: agreement.tenancy.depositStatus,
-  });
-  const tenancyWillBeActive = nextTenancyStatus === 'ACTIVE';
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Tenancy" WHERE id = ${agreement.tenancyId} FOR UPDATE`;
 
-  await prisma.$transaction(async (tx) => {
+    const [freshProof, freshAgreement, freshTenancy] = await Promise.all([
+      tx.agreementSignatureProof.findUnique({
+        where: { id: proofId },
+        select: { status: true, agreementId: true },
+      }),
+      tx.agreement.findUnique({
+        where: { id },
+        select: { status: true },
+      }),
+      tx.tenancy.findUnique({
+        where: { id: agreement.tenancyId },
+        select: {
+          status: true,
+          depositStatus: true,
+          depositAmount: true,
+          startDate: true,
+          endDate: true,
+          monthlyRent: true,
+          agreementPreferences: { select: { rentDueDay: true } },
+        },
+      }),
+    ]);
+
+    if (freshProof?.agreementId !== id) {
+      return { outcome: 'conflict' as const, tenancyWillBeActive: false };
+    }
+    if (freshProof.status === 'APPROVED') {
+      return { outcome: 'already_approved' as const, tenancyWillBeActive: false };
+    }
+    if (
+      freshProof.status !== 'UNDER_REVIEW' ||
+      freshAgreement?.status !== 'PENDING_SIGNATURE_PROOF' ||
+      !freshTenancy
+    ) {
+      return { outcome: 'conflict' as const, tenancyWillBeActive: false };
+    }
+
+    const nextTenancyStatus = getTenancyStatusAfterAgreementSignatureApproval({
+      currentTenancyStatus: freshTenancy.status,
+      depositStatus: freshTenancy.depositStatus,
+      depositAmount: freshTenancy.depositAmount,
+    });
+    const tenancyWillBeActive = nextTenancyStatus === 'ACTIVE';
+
     await tx.agreementSignatureProof.update({
       where: { id: proofId },
       data: {
@@ -158,11 +208,18 @@ export async function PATCH(
     });
 
     if (tenancyWillBeActive) {
-      const existingPayments = await tx.rentPayment.count({
-        where: { tenancyId: agreement.tenancyId },
-      });
-      if (existingPayments === 0 && scheduledPayments.length > 0) {
-        await tx.rentPayment.createMany({ data: scheduledPayments });
+      const scheduledPayments = buildRentScheduleEntries(
+        agreement.tenancyId,
+        new Date(freshTenancy.startDate),
+        new Date(freshTenancy.endDate),
+        freshTenancy.monthlyRent,
+        freshTenancy.agreementPreferences?.rentDueDay ?? null,
+      );
+      if (scheduledPayments.length > 0) {
+        await tx.rentPayment.createMany({
+          data: scheduledPayments,
+          skipDuplicates: true,
+        });
       }
     }
 
@@ -172,11 +229,32 @@ export async function PATCH(
         type: 'SIGNATURE_PROOF_APPROVED',
         actorRole: 'LANDLORD',
         actorUserId: session.user.id,
-        summary:
-          'Landlord approved the signed hard-copy proof. The tenancy can now start.',
+        summary: tenancyWillBeActive
+          ? 'Landlord approved the signed hard-copy proof. The tenancy is now active.'
+          : 'Landlord approved the signed hard-copy proof. Awaiting security deposit confirmation.',
       }),
     });
+
+    return { outcome: 'approved' as const, tenancyWillBeActive };
   });
+
+  if (result.outcome === 'already_approved') {
+    return NextResponse.json({ ok: true, status: 'SIGNED' });
+  }
+  if (result.outcome === 'conflict') {
+    return NextResponse.json(
+      { error: 'This signature proof is no longer under review.' },
+      { status: 409 },
+    );
+  }
+
+  const { tenancyWillBeActive } = result;
+  const tenantEmail = agreement.tenancy.tenant.email;
+  const tenantName = agreement.tenancy.tenant.name;
+  const landlordEmail = session.user.email;
+  const landlordName = session.user.name ?? 'Landlord';
+  const address = agreement.tenancy.room.property.address;
+  const tenancyId = agreement.tenancyId;
 
   await createNotification(
     agreement.tenancy.tenantId,
@@ -185,19 +263,38 @@ export async function PATCH(
       ? 'Agreement fully approved - tenancy is now active'
       : 'Agreement signature approved - deposit pending',
     tenancyWillBeActive
-      ? `Your signed agreement for ${agreement.tenancy.room.property.address} has been approved by the landlord. The tenancy is now active and move-in can start.`
-      : `Your signed agreement for ${agreement.tenancy.room.property.address} has been approved by the landlord. Upload your deposit proof and wait for landlord confirmation before move-in condition photos.`,
-    tenantTenancyHref(agreement.tenancyId),
+      ? `Your signed agreement for ${address} has been approved by the landlord. The tenancy is now active and move-in can start.`
+      : `Your signed agreement for ${address} has been approved by the landlord. Upload your deposit proof and wait for landlord confirmation before move-in condition photos.`,
+    tenantTenancyHref(tenancyId),
   );
 
-  sendAgreementSignedEmail(
-    session.user.email ?? '',
-    session.user.name ?? 'Landlord',
-    agreement.tenancy.tenant.name,
-    agreement.tenancy.room.property.address,
-    agreement.tenancyId,
-    tenancyWillBeActive,
-  ).catch(console.error);
+  after(async () => {
+    const tasks: Promise<unknown>[] = [];
+    if (tenantEmail) {
+      tasks.push(
+        sendAgreementApprovedToTenantEmail(
+          tenantEmail,
+          tenantName,
+          address,
+          tenancyId,
+          tenancyWillBeActive,
+        ),
+      );
+    }
+    if (landlordEmail) {
+      tasks.push(
+        sendAgreementSignedEmail(
+          landlordEmail,
+          landlordName,
+          tenantName,
+          address,
+          tenancyId,
+          tenancyWillBeActive,
+        ),
+      );
+    }
+    await Promise.allSettled(tasks);
+  });
 
   return NextResponse.json({ ok: true, status: 'SIGNED' });
 }

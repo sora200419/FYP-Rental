@@ -5,11 +5,12 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import type { AgreementPreferences } from '@prisma/client';
 import { z } from 'zod';
 import { buildWizardPolicyBlock } from './wizardFormatters';
-import { redactIcNumbers, type IcRestoreMode } from './icRedaction';
+import { redactIcNumbers, stripIcPlaceholders, type IcRestoreMode } from './icRedaction';
+import { calculateDurationMonths, calculateMalaysianStampDuty } from './stampDuty';
 
 // Claude Haiku 5.5: fast and inexpensive, with 1M context and 128K output —
-// enough for a full tenancy agreement. Change here to use a larger model.
-export const AI_MODEL = 'claude-haiku-5-5';
+// enough for a full tenancy agreement. Override via ANTHROPIC_MODEL env var.
+export const AI_MODEL = process.env.ANTHROPIC_MODEL?.trim() || 'claude-haiku-5-5';
 
 type Effort = 'low' | 'medium' | 'high';
 
@@ -42,8 +43,11 @@ async function runClaude(options: {
   maxTokens: number;
   effort: Effort;
   format?: JsonOutputFormat;
+  exemptValues?: ReadonlyArray<string | null | undefined>;
 }): Promise<{ text: string; restore: RestoreIcNumbers }> {
-  const redacted = redactIcNumbers(options.prompt);
+  const redacted = redactIcNumbers(options.prompt, {
+    exemptValues: options.exemptValues,
+  });
   const stream = getClient().messages.stream({
     model: AI_MODEL,
     max_tokens: options.maxTokens,
@@ -97,7 +101,11 @@ export async function generateText(
 async function generateStructured<Schema extends z.ZodType>(
   schema: Schema,
   prompt: string,
-  options: { maxTokens: number; effort: Effort },
+  options: {
+    maxTokens: number;
+    effort: Effort;
+    exemptValues?: ReadonlyArray<string | null | undefined>;
+  },
 ): Promise<{ data: z.infer<Schema>; restore: RestoreIcNumbers }> {
   const { parse, ...format } = zodOutputFormat(schema);
   const { text, restore } = await runClaude({ prompt, format, ...options });
@@ -276,23 +284,30 @@ export async function generateTenancyAgreement(
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kuala_Lumpur',
   });
   const endDate = new Date(tenancy.endDate).toLocaleDateString('en-MY', {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kuala_Lumpur',
   });
-  const monthlyRent = Number(tenancy.monthlyRent).toLocaleString('en-MY', {
+  const monthlyRentNum = Number(tenancy.monthlyRent);
+  const monthlyRent = monthlyRentNum.toLocaleString('en-MY', {
     minimumFractionDigits: 2,
   });
   const deposit = Number(tenancy.depositAmount).toLocaleString('en-MY', {
     minimumFractionDigits: 2,
   });
-  const durationMonths = Math.round(
-    (new Date(tenancy.endDate).getTime() -
-      new Date(tenancy.startDate).getTime()) /
-      (1000 * 60 * 60 * 24 * 30.44),
+  const durationMonths = calculateDurationMonths(
+    tenancy.startDate,
+    tenancy.endDate,
   );
+  const stampDuty = calculateMalaysianStampDuty({
+    monthlyRent: monthlyRentNum,
+    durationMonths,
+    extraCopies: 1,
+  });
 
   const utilitiesClause = buildUtilitiesClause(
     tenancy.room.wifiIncluded,
@@ -369,7 +384,9 @@ The agreement must clearly distinguish the corporate lease party / authorized si
     );
   }
   if (tenancy.room.notes) {
-    optionalRoomDetails.push(`- Additional Room Notes: ${tenancy.room.notes}`);
+    optionalRoomDetails.push(
+      `- Additional Room Notes: ${stripIcPlaceholders(tenancy.room.notes)}`,
+    );
   }
 
   const negotiationBlock = tenancy.negotiationContext
@@ -378,13 +395,13 @@ IMPORTANT - TENANT-REQUESTED CHANGES:
 The tenant has reviewed the previous draft and requested the following changes.
 Incorporate these into the revised agreement where legally reasonable:
 <TENANT_NOTES>
-${tenancy.negotiationContext}
+${stripIcPlaceholders(tenancy.negotiationContext)}
 </TENANT_NOTES>
 `
     : '';
 
   const wizardPolicyBlock = preferences
-    ? buildWizardPolicyBlock(preferences)
+    ? stripIcPlaceholders(buildWizardPolicyBlock(preferences))
     : '';
 
   const prompt = `
@@ -392,7 +409,13 @@ You are a Malaysian legal document assistant specialising in residential tenancy
 ${negotiationBlock}
 Generate a complete residential tenancy agreement using the following details.
 ${wizardPolicyBlock}
-All clauses must reflect Malaysian law (Contracts Act 1950, Distress Act 1951, NLC 1965, PDPA 2010).
+All clauses must reflect Malaysian law, explicitly referencing where applicable:
+- Contracts Act 1950 (validity, breach, and remedies)
+- Specific Relief Act 1950, Section 7(2) (landlord may NOT execute self-help eviction, lockout, or utility cut-off without a Court Order)
+- Distress Act 1951 (statutory recovery of rent arrears via court warrant)
+- Stamp Act 1949, First Schedule Item 49(a) (as amended by Finance Act 2024, effective 1 January 2025 — RM 2,400 exemption repealed; minimum duty RM 10 per Section 36CB), Section 47 (30-day stamping deadline via LHDN MyTax e-Duti Setem), and Section 52 (admissibility in evidence)
+- National Land Code (Revised 2020) [Act 828] (tenancies of 3 years or less vs registrable leases exceeding 3 years)
+- Personal Data Protection Act 2010 (PDPA 2010) (protection of personal and identification data)
 
 PROPERTY DETAILS
 - Property Address: ${tenancy.property.address}, ${tenancy.property.city}, ${tenancy.property.state} ${tenancy.property.postcode}
@@ -422,11 +445,12 @@ FINANCIAL TERMS
 - Duration: ${durationMonths} months
 - Monthly Rent: RM ${monthlyRent}
 - Security Deposit: RM ${deposit}
+- Estimated LHDN Stamp Duty (original + 1 duplicate copy, Finance Act 2024 Item 49(a) rates — RM ${stampDuty.ratePerUnit} per RM 250 of annual rent RM ${stampDuty.annualRent.toLocaleString('en-MY', { minimumFractionDigits: 2 })}, min RM 10): RM ${stampDuty.originalDuty.toFixed(2)} + RM ${stampDuty.copyDuty.toFixed(2)} = RM ${stampDuty.totalDuty.toFixed(2)} (must be stamped within ${stampDuty.filingDeadlineDays} days of execution via MyTax e-Duti Setem)
 
 REQUIRED CLAUSES
 The agreement must include all of the following sections. Write each as a numbered clause:
 1. Parties and Property Description
-2. Tenancy Period
+2. Tenancy Period (note NLC Act 828 status: tenancy ≤ 3 years vs registrable lease > 3 years)
 3. Monthly Rent and Payment Terms
 4. Security Deposit and Conditions for Refund
 5. Utilities and Services (reflecting the utilities clause above explicitly)
@@ -435,11 +459,12 @@ The agreement must include all of the following sections. Write each as a number
 8. Subletting and Transfer Prohibition
 9. Maintenance and Repairs
 10. Landlord's Right of Entry and Inspection
-11. Termination and Notice Period
+11. Termination, Notice Period, and Prohibition of Self-Help Eviction (citing Specific Relief Act 1950 s.7(2) and Distress Act 1951)
 12. Reinstatement Obligations
-13. Governing Law and Dispute Resolution
-14. Entire Agreement and Amendments
-15. Signature Block (with space for date, signature, and IC/NRIC number for both parties)
+13. Stamp Duty and Legal Costs (citing Stamp Act 1949 Item 49(a), s.47 30-day MyTax e-Duti Setem deadline, and s.52 admissibility)
+14. Governing Law, PDPA 2010 Privacy, and Dispute Resolution
+15. Entire Agreement and Amendments
+16. Signature Block (with space for date, signature, and IC/NRIC number for both parties)
 
 Respond ONLY with a valid JSON object containing exactly these three keys:
 {
@@ -474,6 +499,11 @@ For "redFlags": Analyse the agreement and identify clauses that could disadvanta
     const { data, restore } = await generateStructured(agreementSchema, prompt, {
       maxTokens: 64000,
       effort: 'medium',
+      exemptValues: [
+        tenancy.companyRegistrationNo,
+        tenancy.landlord.phone,
+        tenancy.tenant.phone,
+      ],
     });
 
     // The agreement itself carries the parties' full IC numbers (put back

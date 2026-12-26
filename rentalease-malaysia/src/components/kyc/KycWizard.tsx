@@ -21,7 +21,17 @@ export default function KycWizard() {
   const [cameraActive, setCameraActive] = useState(false);
   const maskId = useId();
 
-  useEffect(() => () => stopCamera(), []);
+  const previewsRef = useRef<(string | undefined)[]>([]);
+  previewsRef.current = [icFront?.preview, icBack?.preview, selfie?.preview];
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      previewsRef.current.forEach((url) => {
+        if (url) URL.revokeObjectURL(url);
+      });
+    };
+  }, []);
 
   // Attach the stream once the <video> element is in the DOM (cameraActive flips first)
   useEffect(() => {
@@ -46,9 +56,12 @@ export default function KycWizard() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true });
       streamRef.current = stream;
+      setError(null);
       setCameraActive(true); // useEffect will attach stream after <video> mounts
     } catch {
-      setError('Could not access camera. Please upload a photo instead.');
+      setError(
+        'Could not access camera. Please allow camera permission in your browser settings or use a device with a camera.',
+      );
     }
   }
 
@@ -60,6 +73,10 @@ export default function KycWizard() {
 
   function captureFrame() {
     if (!videoRef.current || !canvasRef.current) return;
+    if (videoRef.current.videoWidth === 0 || videoRef.current.videoHeight === 0) {
+      setError('Camera is still starting up. Please wait a moment and try again.');
+      return;
+    }
     const canvas = canvasRef.current;
     canvas.width = videoRef.current.videoWidth;
     canvas.height = videoRef.current.videoHeight;
@@ -67,9 +84,16 @@ export default function KycWizard() {
     if (!ctx) return;
     ctx.drawImage(videoRef.current, 0, 0);
     canvas.toBlob((blob) => {
-      if (!blob) return;
+      if (!blob) {
+        setError('Could not capture photo. Please try again.');
+        return;
+      }
+      setError(null);
       const file = new File([blob], `selfie-${Date.now()}.jpg`, { type: 'image/jpeg' });
-      setSelfie({ file, preview: URL.createObjectURL(blob) });
+      setSelfie((prev) => {
+        if (prev?.preview) URL.revokeObjectURL(prev.preview);
+        return { file, preview: URL.createObjectURL(blob) };
+      });
       stopCamera();
     }, 'image/jpeg', 0.9);
   }
@@ -85,8 +109,8 @@ export default function KycWizard() {
       body.append('selfie', selfie.file);
       const res = await fetch('/api/kyc/submit', { method: 'POST', body });
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error ?? 'Submission failed');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(data?.error ?? 'Submission failed');
       }
       setDone(true);
       router.refresh();
@@ -183,7 +207,6 @@ export default function KycWizard() {
             <div className="mb-4 text-center">
               {/* Camera container — video + SVG overlay + scan line */}
               <div className="relative mx-auto w-64 h-64">
-                {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
                 <video
                   ref={videoRef}
                   autoPlay

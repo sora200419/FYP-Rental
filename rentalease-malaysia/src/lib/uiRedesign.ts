@@ -1,4 +1,5 @@
 import { t, tc, type Language, type MessageKey } from './i18n';
+import { isDepositSatisfied } from './tenancyLifecycle';
 
 // Labels for the five-step tenancy timeline, in order (see getTenancyStep).
 export const TENANCY_STEP_KEYS = [
@@ -17,10 +18,11 @@ export function getTenancyStep(
   status: string,
   agreementStatus?: string | null,
   depositStatus?: string | null,
+  depositAmount?: number | string | { toString(): string } | null,
 ): number {
   if (status === 'INVITED') return 0;
   if (!agreementStatus || agreementStatus !== 'SIGNED') return 1;
-  if (depositStatus !== 'PAID') return 2;
+  if (!isDepositSatisfied({ depositStatus, depositAmount })) return 2;
   if (status !== 'ACTIVE') return 3;
   return 4;
 }

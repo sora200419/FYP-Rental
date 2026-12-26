@@ -12,26 +12,30 @@ import Link from 'next/link';
  */
 export default function NotFound() {
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center px-4">
-      <div className="max-w-md w-full text-center bg-white rounded-xl shadow-md p-10">
-        {/* The large "404" acts as the visual anchor so the user immediately
-            recognizes what kind of page this is without reading any text. */}
-        <p className="text-6xl font-bold text-blue-600 mb-2">404</p>
-        <h1 className="text-xl font-semibold text-gray-900 mb-2">
+    <div className="min-h-screen bg-[#0f172a] flex items-center justify-center px-4">
+      <div className="max-w-md w-full text-center bg-[#1C2740] border border-[rgba(196,154,60,0.2)] rounded-2xl shadow-2xl p-10">
+        <p className="font-serif text-6xl font-bold tracking-tight text-[#C49A3C] mb-2">404</p>
+        <h1 className="font-serif text-2xl font-bold text-white mb-2">
           Page not found
         </h1>
-        <p className="text-sm text-gray-500 mb-6">
+        <p className="text-sm text-white/55 mb-7 leading-relaxed">
           The page you&apos;re looking for doesn&apos;t exist or may have been
           moved. Check the URL or head back to your dashboard.
         </p>
-        {/* Linking to /dashboard is safer than / because the root redirects
-            to /login, which would be confusing for a user already signed in. */}
-        <Link
-          href="/dashboard"
-          className="inline-block bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-6 py-3 rounded-lg transition-colors"
-        >
-          Go to Dashboard
-        </Link>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <Link
+            href="/dashboard"
+            className="flex-1 inline-flex items-center justify-center bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] text-sm font-bold px-5 py-3 rounded-lg transition-opacity"
+          >
+            Go to Dashboard
+          </Link>
+          <Link
+            href="/"
+            className="flex-1 inline-flex items-center justify-center border border-white/15 text-white/75 hover:bg-white/5 text-sm font-semibold px-5 py-3 rounded-lg transition-colors"
+          >
+            Back to Home
+          </Link>
+        </div>
       </div>
     </div>
   );

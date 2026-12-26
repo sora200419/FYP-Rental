@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { extractAgreementTerms } from '@/lib/ai';
 import { agreementExtractTermsLimit, enforceLimit } from '@/lib/ratelimit';
 
+export const maxDuration = 60;
+
 /**
  * POST /api/agreements/[id]/extract-terms
  *

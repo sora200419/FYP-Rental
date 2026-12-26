@@ -3,14 +3,18 @@ import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
-import PaymentVerificationCard from '@/components/ui/PaymentVerficationCard';
+import PaymentVerificationCard from '@/components/ui/PaymentVerificationCard';
 import DepositVerificationCard from '@/components/ui/DepositVerificationCard';
 import { PageHeader, StatCard, SectionCard } from '@/components/ui/RedesignPrimitives';
 import { getRentPaymentStatusForTenancyLifecycle } from '@/lib/tenancyLifecycle';
+import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
+import { depositProofFileHref, isPdfAssetUrl, paymentProofFileHref } from '@/lib/privateFiles';
+import { localeFor, t, toLanguage } from '@/lib/i18n';
 
 export default async function LandlordPaymentsPage() {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const [allPayments, allDepositTenancies] = await Promise.all([
     prisma.rentPayment.findMany({
@@ -41,6 +45,7 @@ export default async function LandlordPaymentsPage() {
       where: {
         room: { property: { landlordId: session.user.id } },
         status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] },
+        depositAmount: { gt: 0 },
         NOT: { depositStatus: 'PENDING' },
       },
       include: {
@@ -60,7 +65,7 @@ export default async function LandlordPaymentsPage() {
   ]);
 
   const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString('en-MY', {
+    new Date(date).toLocaleDateString(localeFor(lang), {
       day: 'numeric',
       month: 'long',
       year: 'numeric',
@@ -79,19 +84,16 @@ export default async function LandlordPaymentsPage() {
     });
 
   const underReview = allPayments.filter((p) => p.status === 'UNDER_REVIEW');
-  const pending = allPayments.filter(
-    (p) => {
-      const status = getPaymentDisplayStatus(p);
-      return status === 'PENDING' || status === 'LATE';
-    },
+  const pending = allPayments.filter((p) => {
+    const status = getPaymentDisplayStatus(p);
+    return status === 'PENDING' || status === 'LATE';
+  });
+  const paid = allPayments.filter((p) => getPaymentDisplayStatus(p) === 'PAID');
+  const waived = allPayments.filter((p) => getPaymentDisplayStatus(p) === 'WAIVED');
+  const settled = [...paid, ...waived];
+  const overdue = pending.filter((p) =>
+    isPaymentOverdueInMalaysia(p.dueDate, 0, today),
   );
-  const paid = allPayments.filter(
-    (p) => {
-      const status = getPaymentDisplayStatus(p);
-      return status === 'PAID' || status === 'WAIVED';
-    },
-  );
-  const overdue = pending.filter((p) => new Date(p.dueDate) < today);
 
   const depositsUnderReview = allDepositTenancies.filter(
     (t) => t.depositStatus === 'UNDER_REVIEW',
@@ -108,24 +110,29 @@ export default async function LandlordPaymentsPage() {
   return (
     <div>
       <PageHeader
-        eyebrow="Payment ledger"
-        title="Payments"
-        description="Review rent and deposit proof across all active and pending tenancies."
+        eyebrow={t('payments_eyebrow_landlord', lang)}
+        title={t('payments_title', lang)}
+        description={t('payments_desc_landlord', lang)}
         action={totalAwaiting > 0
-          ? <span className="rounded-full bg-[rgba(251,191,36,0.2)] px-2.5 py-1 text-xs font-bold text-[#facc15]">{totalAwaiting} awaiting review</span>
+          ? <span className="rounded-full bg-[rgba(251,191,36,0.2)] px-2.5 py-1 text-xs font-bold text-[#facc15]">{t('payments_awaiting_review_badge', lang, { count: totalAwaiting })}</span>
           : undefined}
       />
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Rent total" value={allPayments.length} />
-        <StatCard label="Under review" value={underReview.length} tone="amber" />
-        <StatCard label="Overdue" value={overdue.length} tone={overdue.length > 0 ? 'red' : 'default'} />
-        <StatCard label="Confirmed" value={paid.length} tone="green" />
+        <StatCard label={t('payments_stat_rent_total', lang)} value={allPayments.length} />
+        <StatCard label={t('payments_stat_under_review', lang)} value={underReview.length} tone="amber" />
+        <StatCard label={t('payments_stat_overdue', lang)} value={overdue.length} tone={overdue.length > 0 ? 'red' : 'default'} />
+        <StatCard
+          label={t('payments_stat_confirmed', lang)}
+          value={paid.length}
+          detail={waived.length > 0 ? `${waived.length} ${t('payments_stat_waived', lang).toLowerCase()}` : undefined}
+          tone="green"
+        />
       </div>
 
       {/* ── Security Deposits ────────────────────────────────────────────────── */}
       {allDepositTenancies.length > 0 && (
-          <SectionCard title="Security Deposits" className="mb-8">
+          <SectionCard title={t('payments_security_deposits', lang)} className="mb-8">
             <div className="space-y-4">
               {/* Under review — approve/reject */}
               {depositsUnderReview.map((t) => (
@@ -137,8 +144,14 @@ export default async function LandlordPaymentsPage() {
                   <DepositVerificationCard
                     tenancyId={t.id}
                     depositAmount={formatRM(t.depositAmount)}
+                    depositAmountNumber={Number(t.depositAmount)}
                     depositStatus={t.depositStatus}
-                    proofs={t.depositProofs}
+                    proofs={t.depositProofs.map((proof) => ({
+                      id: proof.id,
+                      imageUrl: depositProofFileHref(proof.id),
+                      isPdf: isPdfAssetUrl(proof.imageUrl),
+                      createdAt: proof.createdAt,
+                    }))}
                     rejectionReason={t.depositRejectionReason}
                   />
                 </DepositRow>
@@ -177,7 +190,7 @@ export default async function LandlordPaymentsPage() {
                     </span>
                     {t.depositProofs.length > 0 && (
                       <a
-                        href={t.depositProofs[0].imageUrl}
+                        href={depositProofFileHref(t.depositProofs[0].id)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-[#C49A3C] hover:underline"
@@ -216,7 +229,12 @@ export default async function LandlordPaymentsPage() {
                     dueDate={formatDate(payment.dueDate)}
                     amount={formatRM(payment.amount)}
                     status={payment.status}
-                    proofs={payment.proofs}
+                    proofs={payment.proofs.map((proof) => ({
+                      id: proof.id,
+                      imageUrl: paymentProofFileHref(proof.id),
+                      isPdf: isPdfAssetUrl(proof.imageUrl),
+                      createdAt: proof.createdAt,
+                    }))}
                   />
                 </PaymentRow>
               ))}
@@ -229,7 +247,11 @@ export default async function LandlordPaymentsPage() {
           <SectionCard title="Rent — Pending" className="mb-8">
             <div className="space-y-4">
               {pending.map((payment) => {
-                const isOverdue = new Date(payment.dueDate) < today;
+                const isOverdue = isPaymentOverdueInMalaysia(
+                  payment.dueDate,
+                  0,
+                  today,
+                );
                 return (
                   <PaymentRow
                     key={payment.id}
@@ -257,33 +279,49 @@ export default async function LandlordPaymentsPage() {
           </SectionCard>
       )}
 
-      {/* ── Rent: Paid ──────────────────────────────────────────────────────── */}
-      {paid.length > 0 && (
+      {/* ── Rent: Paid / Waived ──────────────────────────────────────────────── */}
+      {settled.length > 0 && (
           <SectionCard title="Rent — Paid / Waived" className="mb-8">
             <div className="space-y-4">
-              {paid.map((payment) => {
+              {settled.map((payment) => {
                 const displayStatus = getPaymentDisplayStatus(payment);
+                const isWaived = displayStatus === 'WAIVED';
                 return (
                   <PaymentRow
                     key={payment.id}
                     payment={payment}
                     formatRM={formatRM}
                   >
-                    <div className="mt-2 flex items-center gap-2">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[rgba(74,222,128,0.12)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.3)] ring-inset">
-                        {displayStatus === 'WAIVED' ? 'Waived' : 'Paid'}
+                    <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset ${
+                          isWaived
+                            ? 'bg-white/8 text-white/50 ring-[rgba(196,154,60,0.15)]'
+                            : 'bg-[rgba(74,222,128,0.12)] text-[#4ade80] ring-[rgba(74,222,128,0.3)]'
+                        }`}
+                      >
+                        {isWaived ? t('payments_stat_waived', lang) : t('payments_stat_paid', lang)}
                       </span>
                       <span className="text-xs text-white/40">
                         Due {formatDate(payment.dueDate)}
                       </span>
                       {payment.proofs.length > 0 && (
                         <a
-                          href={payment.proofs[0].imageUrl}
+                          href={paymentProofFileHref(payment.proofs[0].id)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-xs text-[#C49A3C] hover:underline"
                         >
                           View proof
+                        </a>
+                      )}
+                      {!isWaived && (
+                        <a
+                          href={`/api/payments/${encodeURIComponent(payment.id)}/receipt`}
+                          download
+                          className="rounded-md border border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.08)] px-2.5 py-1 text-[11px] font-semibold text-[#E8B84B] hover:bg-[rgba(196,154,60,0.18)] transition-colors"
+                        >
+                          {t('payments_receipt_short', lang)}
                         </a>
                       )}
                     </div>

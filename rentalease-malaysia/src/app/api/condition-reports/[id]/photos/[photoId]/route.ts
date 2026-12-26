@@ -1,69 +1,94 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { deleteConditionPhoto } from '@/lib/cloudinary';
 import { logAudit, getIp } from '@/lib/audit';
-import { isConditionReportLocked } from '@/lib/conditionReportWorkflow';
+import { canDeleteConditionPhoto } from '@/lib/conditionReportWorkflow';
 
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; photoId: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: reportId, photoId } = await params;
 
-  // Find the photo — the where clause already enforces:
-  // (1) correct report, (2) this user uploaded it.
-  // No need for a separate tenancy OR check because if those two match,
-  // the user is already proven to be a legitimate party.
-  const photo = await prisma.conditionPhoto.findFirst({
-    where: {
-      id: photoId,
-      reportId,
-      uploadedById: session.user.id,
-    },
-    include: {
-      report: {
-        select: { status: true },
+  const result = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "ConditionReport" WHERE id = ${reportId} FOR UPDATE
+    `;
+    if (locked.length === 0) return { kind: 'not_found' as const };
+
+    const photo = await tx.conditionPhoto.findFirst({
+      where: {
+        id: photoId,
+        reportId,
+        uploadedById: session.user.id,
       },
-    },
+      include: {
+        report: {
+          select: { status: true, createdById: true },
+        },
+      },
+    });
+
+    if (!photo) return { kind: 'not_found' as const };
+
+    if (
+      !canDeleteConditionPhoto({
+        status: photo.report.status,
+        createdById: photo.report.createdById,
+        uploadedById: photo.uploadedById,
+        currentUserId: session.user.id,
+      })
+    ) {
+      return { kind: 'forbidden_state' as const };
+    }
+
+    await tx.conditionPhoto.delete({ where: { id: photoId } });
+
+    return {
+      kind: 'deleted' as const,
+      publicId: photo.publicId,
+      snapshot: {
+        id: photo.id,
+        reportId: photo.reportId,
+        room: photo.room,
+        uploadedById: photo.uploadedById,
+      },
+    };
   });
 
-  if (!photo)
+  if (result.kind === 'not_found') {
     return NextResponse.json(
       { error: 'Photo not found, not yours, or access denied' },
       { status: 404 },
     );
+  }
 
-  // Once locked, the report is immutable — no deletions allowed.
-  if (isConditionReportLocked(photo.report.status))
+  if (result.kind === 'forbidden_state') {
     return NextResponse.json(
-      { error: 'This report is locked and can no longer be modified.' },
+      { error: 'Photos cannot be deleted from this report in its current state.' },
       { status: 409 },
     );
+  }
 
   await logAudit({
     actorId: session.user.id,
     action: 'CONDITION_PHOTO_DELETED',
     entityName: 'ConditionPhoto',
     entityId: photoId,
-    previousData: photo as object,
+    previousData: result.snapshot,
     ipAddress: getIp(request),
   });
 
-  // Delete from Cloudinary first, then the DB record.
   try {
-    await deleteConditionPhoto(photo.publicId);
+    await deleteConditionPhoto(result.publicId);
   } catch (err) {
     console.error('Cloudinary delete failed:', err);
-    // Non-blocking — still delete the DB record so user isn't stuck.
   }
-
-  await prisma.conditionPhoto.delete({ where: { id: photoId } });
 
   return NextResponse.json({ message: 'Photo deleted.' });
 }

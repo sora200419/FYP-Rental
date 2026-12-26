@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -21,7 +21,13 @@ type FormData = z.infer<typeof schema>;
 function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const token = searchParams.get('token');
+  const [token] = useState<string>(() => searchParams.get('token')?.trim() ?? '');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search.includes('token=')) {
+      window.history.replaceState(null, '', '/reset-password');
+    }
+  }, []);
 
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -49,10 +55,10 @@ function ResetPasswordForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, password: data.password }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => null)) as { error?: string } | null;
 
       if (!res.ok) {
-        setServerError(json.error || 'Something went wrong');
+        setServerError(json?.error || 'Something went wrong');
         return;
       }
 
@@ -65,7 +71,7 @@ function ResetPasswordForm() {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+    <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-5">
       <PasswordInput
         registration={register('password')}
         label="New Password"
@@ -84,7 +90,12 @@ function ResetPasswordForm() {
           <svg className="w-4 h-4 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
-          {serverError}
+          <span>
+            {serverError}{' '}
+            <Link href="/forgot-password" className="underline font-medium text-[#C49A3C] hover:text-[#E8B84B] transition-colors">
+              Request a new link
+            </Link>
+          </span>
         </div>
       )}
 

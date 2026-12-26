@@ -6,6 +6,8 @@ import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import AgreementViewer from '@/components/ui/AgreementViewer';
+import StampDutyCalculator from '@/components/ui/StampDutyCalculator';
+import { calculateDurationMonths } from '@/lib/stampDuty';
 
 export default async function AgreementPage({
   params,
@@ -26,9 +28,16 @@ export default async function AgreementPage({
       agreementPreferences: { select: { isComplete: true } },
       room: {
         include: {
-          property: { select: { address: true, city: true } },
+          property: {
+            select: {
+              address: true,
+              city: true,
+              landlord: { select: { icNumber: true } },
+            },
+          },
         },
       },
+      authorizedSignatoryUser: { select: { icNumber: true } },
       tenant: { select: { name: true, icNumber: true } },
       agreement: {
         include: {
@@ -57,6 +66,19 @@ export default async function AgreementPage({
     }
   }
 
+  const isCorporate = tenancy.leasePartyType === 'CORPORATE';
+  const hasLandlordIc = Boolean(tenancy.room.property.landlord.icNumber?.trim());
+  const hasTenantIdentity = isCorporate
+    ? Boolean(tenancy.companyName?.trim()) &&
+      Boolean(
+        tenancy.authorizedSignatoryIC?.trim() ||
+          tenancy.authorizedSignatoryUser?.icNumber?.trim() ||
+          tenancy.tenant.icNumber?.trim(),
+      )
+    : Boolean(tenancy.tenant.icNumber?.trim());
+  const tenantDisplayName =
+    isCorporate && tenancy.companyName ? tenancy.companyName : tenancy.tenant.name;
+
   const isSigned = tenancy.agreement.status === 'SIGNED';
   const finalizeChecklistBase = {
     hasRawContent: tenancy.agreement.rawContent.trim().length > 0,
@@ -64,7 +86,7 @@ export default async function AgreementPage({
     unresolvedStructuredRequests: tenancy.agreement.changeRequests.filter(
       (request) => request.status === 'PENDING',
     ).length,
-    hasRequiredIdentityData: Boolean(tenancy.tenant.icNumber?.trim()),
+    hasRequiredIdentityData: hasLandlordIc && hasTenantIdentity,
     isFinalizableStatus: ['DRAFT', 'NEGOTIATING'].includes(tenancy.agreement.status),
   };
 
@@ -103,7 +125,7 @@ export default async function AgreementPage({
         plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
         redFlags={redFlags}
         redFlagsMs={redFlagsMs}
-        tenantName={tenancy.tenant.name}
+        tenantName={tenantDisplayName}
         propertyAddress={`${tenancy.room.property.address}, ${tenancy.room.property.city} — ${tenancy.room.label}`}
         contentHash={tenancy.agreement.contentHash}
         signedAt={tenancy.agreement.signedAt}
@@ -133,6 +155,14 @@ export default async function AgreementPage({
           </p>
         </div>
       )}
+
+      <div className="mt-6">
+        <StampDutyCalculator
+          defaultMonthlyRent={Number(tenancy.monthlyRent)}
+          defaultDurationMonths={calculateDurationMonths(tenancy.startDate, tenancy.endDate)}
+          compact
+        />
+      </div>
     </div>
   );
 }

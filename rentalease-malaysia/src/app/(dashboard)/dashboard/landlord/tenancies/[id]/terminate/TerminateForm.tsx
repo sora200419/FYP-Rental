@@ -26,7 +26,6 @@ export default function TerminateForm({ tenancyId }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reason,
-          terminationDate: new Date().toISOString(),
         }),
       });
 

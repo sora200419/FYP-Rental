@@ -7,12 +7,8 @@ import { localeFor, t, type Language } from '@/lib/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { NotificationType } from '@prisma/client';
+import { safeParseJson } from '@/lib/safeJson';
 
-/*
- * Type definition for a notification as it comes from the API. We don't
- * import the Prisma type directly because the Date fields come back as
- * ISO strings over the wire, not Date objects.
- */
 interface Notification {
   id: string;
   type: NotificationType;
@@ -23,15 +19,17 @@ interface Notification {
   createdAt: string;
 }
 
+interface NotificationsResponse {
+  items?: Notification[];
+  nextCursor?: string | null;
+}
+
 interface NotificationDropdownProps {
   open: boolean;
   onClose: () => void;
-  /*
-   * Called after any mark-read action so the parent (DashboardShell) can refresh
-   * its unread count badge. The parent will typically trigger a new fetch
-   * of /api/unread-counts in response.
-   */
   onCountChanged: () => void;
+  unreadCount?: number;
+  triggerRef?: React.RefObject<HTMLElement | null>;
 }
 
 function NotificationIcon() {
@@ -43,12 +41,6 @@ function NotificationIcon() {
   );
 }
 
-/*
- * Format an ISO timestamp as a relative time string like "5m ago" or
- * "2h ago". For notifications older than a week, fall back to an
- * absolute date. This is lighter-weight than importing a library like
- * date-fns just for one helper.
- */
 function formatRelativeTime(iso: string, lang: Language): string {
   const diff = Date.now() - new Date(iso).getTime();
   const mins = Math.floor(diff / 60000);
@@ -65,21 +57,17 @@ export function NotificationDropdown({
   open,
   onClose,
   onCountChanged,
+  unreadCount,
+  triggerRef,
 }: NotificationDropdownProps) {
   const { lang } = useT();
   const [items, setItems] = useState<Notification[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
 
-  /*
-   * Fetch notifications whenever the dropdown is opened.
-   *
-   * We refetch on every open rather than caching, because the count badge
-   * the user clicked is based on a polling snapshot that might be up to
-   * 30 seconds stale. Refetching on open guarantees the list matches
-   * what the badge promised.
-   */
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -87,9 +75,13 @@ export function NotificationDropdown({
     async function load() {
       setLoading(true);
       try {
-        const r = await fetch('/api/notifications?limit=20');
-        const data = await r.json();
-        if (!cancelled) setItems(data.items || []);
+        const r = await fetch('/api/notifications?limit=20', { cache: 'no-store' });
+        if (!r.ok) return;
+        const data = await safeParseJson<NotificationsResponse>(r);
+        if (!cancelled && data) {
+          setItems(data.items ?? []);
+          setNextCursor(data.nextCursor ?? null);
+        }
       } catch (err) {
         console.error('Failed to load notifications:', err);
       } finally {
@@ -97,28 +89,18 @@ export function NotificationDropdown({
       }
     }
 
-    load();
+    void load();
     return () => {
       cancelled = true;
     };
   }, [open]);
 
-  /*
-   * Close the dropdown when clicking anywhere outside it.
-   *
-   * The setTimeout(..., 0) is a subtle but important detail. Without it,
-   * the same click that OPENED the dropdown would be caught by this
-   * handler as an "outside click" and immediately close it. Deferring
-   * the listener attachment by one tick means the opening click finishes
-   * propagating before we start listening for future clicks.
-   */
   useEffect(() => {
     if (!open) return;
     const handler = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
+      const target = e.target as Node;
+      if (triggerRef?.current?.contains(target)) return;
+      if (containerRef.current && !containerRef.current.contains(target)) {
         onClose();
       }
     };
@@ -130,12 +112,8 @@ export function NotificationDropdown({
       clearTimeout(timeout);
       document.removeEventListener('mousedown', handler);
     };
-  }, [open, onClose]);
+  }, [open, onClose, triggerRef]);
 
-  /*
-   * Close on Escape key press. This is a basic keyboard accessibility
-   * feature that users familiar with modals and dropdowns expect.
-   */
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
@@ -145,31 +123,54 @@ export function NotificationDropdown({
     return () => document.removeEventListener('keydown', handler);
   }, [open, onClose]);
 
-  /*
-   * Handle a click on an individual notification.
-   *
-   * Optimistic UI update: we mark the notification as read in local state
-   * IMMEDIATELY, without waiting for the API response. This makes the click
-   * feel instant. If the API call fails, the UI is slightly out of sync
-   * until the next fetch, but that is a much better user experience than
-   * a click that feels laggy because we waited for the network.
-   *
-   * If the notification has a link, we close the dropdown and navigate.
-   * If not, we just mark read and leave the dropdown open.
-   */
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await fetch(
+        `/api/notifications?limit=20&cursor=${encodeURIComponent(nextCursor)}`,
+        { cache: 'no-store' },
+      );
+      if (!r.ok) return;
+      const data = await safeParseJson<NotificationsResponse>(r);
+      if (!data) return;
+      const more = data.items ?? [];
+      setItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        return [...prev, ...more.filter((x) => !seen.has(x.id))];
+      });
+      setNextCursor(data.nextCursor ?? null);
+    } catch (err) {
+      console.error('Failed to load more notifications:', err);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const handleItemClick = (n: Notification) => {
     if (!n.readAt) {
-      // Optimistic local update
+      const readAt = new Date().toISOString();
       setItems((prev) =>
-        prev.map((x) =>
-          x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x,
-        ),
+        prev.map((x) => (x.id === n.id ? { ...x, readAt } : x)),
       );
-      // Fire and forget the API call — the onCountChanged callback refreshes
-      // the badge in DashboardShell when it succeeds.
-      fetch(`/api/notifications/${n.id}/read`, { method: 'PATCH' })
-        .then(() => onCountChanged())
-        .catch((err) => console.error('Failed to mark read:', err));
+      fetch(`/api/notifications/${encodeURIComponent(n.id)}/read`, {
+        method: 'PATCH',
+      })
+        .then((r) => {
+          if (!r.ok) {
+            setItems((prev) =>
+              prev.map((x) => (x.id === n.id ? { ...x, readAt: null } : x)),
+            );
+            return;
+          }
+          onCountChanged();
+        })
+        .catch((err) => {
+          console.error('Failed to mark read:', err);
+          setItems((prev) =>
+            prev.map((x) => (x.id === n.id ? { ...x, readAt: null } : x)),
+          );
+        });
     }
 
     if (n.link) {
@@ -178,62 +179,34 @@ export function NotificationDropdown({
     }
   };
 
-  /*
-   * Handle the "Mark all read" button. Same optimistic pattern — update
-   * local state immediately, then send the API request in the background.
-   */
   const handleMarkAllRead = async () => {
-    setItems((prev) =>
-      prev.map((x) => ({
-        ...x,
-        readAt: x.readAt ?? new Date().toISOString(),
-      })),
-    );
+    const previousItems = items;
+    const readAt = new Date().toISOString();
+    setItems((prev) => prev.map((x) => ({ ...x, readAt: x.readAt ?? readAt })));
     try {
-      await fetch('/api/notifications/read-all', { method: 'PATCH' });
+      const r = await fetch('/api/notifications/read-all', { method: 'PATCH' });
+      if (!r.ok) {
+        setItems(previousItems);
+        return;
+      }
       onCountChanged();
     } catch (err) {
       console.error('Failed to mark all read:', err);
+      setItems(previousItems);
     }
   };
 
   if (!open) return null;
 
-  const hasUnread = items.some((x) => !x.readAt);
+  const hasUnread = items.some((x) => !x.readAt) || (unreadCount ?? 0) > 0;
 
   return (
     <>
-      {/*
-        Mobile backdrop: a translucent overlay that covers the whole screen
-        behind the dropdown. This visually separates the dropdown from the
-        page content and gives the user a clear target for "tap outside to
-        close" on touch devices. Hidden on desktop (sm: breakpoint) where
-        the dropdown is a positional popover rather than a modal.
-      */}
       <div
         className="sm:hidden fixed inset-0 bg-black/30 z-40"
         onClick={onClose}
       />
 
-      {/*
-        Dropdown container. The className string looks busy because of the
-        responsive variants — let me explain the intent:
-
-        Desktop (sm: and up):
-          - position: absolute, anchored below and to the right of the bell
-          - width: 24rem (w-96)
-          - max-height: 80% of viewport height
-          - rounded corners on all sides
-
-        Mobile (below sm:):
-          - position: fixed, anchored to the bottom of the screen
-          - full width (inset-x-0 means left:0 right:0)
-          - max-height: 70% of viewport height
-          - rounded corners only on top (bottom sits flush with screen)
-
-        The flex flex-col + overflow-y-auto on the body gives us a header
-        that stays fixed while the notification list scrolls independently.
-      */}
       <div
         ref={containerRef}
         className="
@@ -253,14 +226,15 @@ export function NotificationDropdown({
           <div className="flex items-center gap-3">
             {hasUnread && (
               <button
-                onClick={handleMarkAllRead}
+                type="button"
+                onClick={() => void handleMarkAllRead()}
                 className="text-xs text-[#C49A3C] hover:opacity-90 font-medium"
               >
                 {t('notifications_mark_all', lang)}
               </button>
             )}
-            {/* Close button only on mobile — desktop has outside-click */}
             <button
+              type="button"
               onClick={onClose}
               className="sm:hidden text-white/40 hover:text-white/60 text-lg leading-none"
               aria-label={t('notifications_close', lang)}
@@ -289,6 +263,7 @@ export function NotificationDropdown({
           {items.map((n) => (
             <button
               key={n.id}
+              type="button"
               onClick={() => handleItemClick(n)}
               className={`
                 w-full text-left px-4 py-3 border-b border-[rgba(255,255,255,0.06)] last:border-b-0
@@ -311,7 +286,6 @@ export function NotificationDropdown({
                     >
                       {n.title}
                     </p>
-                    {/* Gold dot indicator for unread items */}
                     {!n.readAt && (
                       <span className="flex-shrink-0 w-2 h-2 bg-[#C49A3C] rounded-full mt-1.5" />
                     )}
@@ -326,6 +300,19 @@ export function NotificationDropdown({
               </div>
             </button>
           ))}
+
+          {nextCursor && (
+            <div className="p-3 border-t border-[rgba(255,255,255,0.06)] text-center">
+              <button
+                type="button"
+                onClick={() => void handleLoadMore()}
+                disabled={loadingMore}
+                className="text-xs font-medium text-[#C49A3C] hover:opacity-90 disabled:opacity-50"
+              >
+                {loadingMore ? t('notifications_loading', lang) : 'Load more'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </>

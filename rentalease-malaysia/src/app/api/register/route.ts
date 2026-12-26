@@ -6,39 +6,24 @@ import { z } from 'zod';
 import { passwordSchema } from '@/lib/passwordPolicy';
 import { registerRateLimit, enforceLimit } from '@/lib/ratelimit';
 import { getIp } from '@/lib/audit';
-
-// Malaysian IC: YYMMDD-SS-#### or YYMMDSS#### (12 digits, optional dashes)
-const IC_REGEX = /^\d{6}-?\d{2}-?\d{4}$/;
-
-function isValidIcDate(ic: string): boolean {
-  const digits = ic.replace(/-/g, '');
-  const mm = parseInt(digits.slice(2, 4), 10);
-  const dd = parseInt(digits.slice(4, 6), 10);
-  const yy = parseInt(digits.slice(0, 2), 10);
-  const currentYY = new Date().getFullYear() % 100;
-  const year = yy > currentYY ? 1900 + yy : 2000 + yy;
-  const date = new Date(year, mm - 1, dd);
-  return date.getFullYear() === year && date.getMonth() === mm - 1 && date.getDate() === dd;
-}
+import { isValidMalaysianIc, normalizeMalaysianIc } from '@/lib/icRedaction';
 
 const fieldsSchema = z.object({
-  name: z.string().min(2, 'Name must be at least 2 characters'),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100, 'Name must be 100 characters or fewer'),
   // Stored lower-cased: login and password reset look accounts up by the
   // normalised address, so a mixed-case registration could never sign in.
-  email: z.string().trim().toLowerCase().pipe(z.email('Invalid email address')),
+  email: z.string().trim().toLowerCase().max(254, 'Email is too long').pipe(z.email('Invalid email address')),
   password: passwordSchema,
   role: z.enum(['LANDLORD', 'TENANT']),
-  phone: z.string().optional().default(''),
+  phone: z.string().trim().max(30, 'Phone number must be 30 characters or fewer').optional().default(''),
   icNumber: z
     .string()
+    .trim()
     .min(1, 'IC number is required')
-    .regex(IC_REGEX, 'Invalid IC format - e.g. 900101-14-5678 or 900101145678')
-    .refine(isValidIcDate, 'Invalid date in IC number'),
+    .refine(isValidMalaysianIc, 'Enter a valid 12-digit Malaysian IC number (e.g. 900101-14-5678)'),
 });
 
 export async function POST(request: NextRequest) {
-  // Rate limit by IP — caps the "create 10,000 fake accounts" attack. A genuine
-  // user registers once; this only impedes scripted abuse.
   const ip = getIp(request) ?? 'unknown';
   const { allowed, message } = await enforceLimit(
     registerRateLimit,
@@ -53,16 +38,16 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
 
     const raw = {
-      name: formData.get('name') as string,
-      email: formData.get('email') as string,
-      password: formData.get('password') as string,
-      role: formData.get('role') as string,
-      phone: formData.get('phone') as string,
-      icNumber: formData.get('icNumber') as string,
+      name: String(formData.get('name') ?? ''),
+      email: String(formData.get('email') ?? ''),
+      password: String(formData.get('password') ?? ''),
+      role: String(formData.get('role') ?? ''),
+      phone: String(formData.get('phone') ?? ''),
+      icNumber: String(formData.get('icNumber') ?? ''),
     };
 
     const validated = fieldsSchema.parse(raw);
-    const icNumber = validated.icNumber.replace(/-/g, '');
+    const icNumber = normalizeMalaysianIc(validated.icNumber);
 
     const existingEmail = await prisma.user.findUnique({
       where: { email: validated.email },
@@ -111,6 +96,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: error.issues[0].message },
         { status: 400 },
+      );
+    }
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code: string }).code === 'P2002'
+    ) {
+      return NextResponse.json(
+        { error: 'An account with this email or IC number already exists' },
+        { status: 409 },
       );
     }
     console.error('Registration error:', error);

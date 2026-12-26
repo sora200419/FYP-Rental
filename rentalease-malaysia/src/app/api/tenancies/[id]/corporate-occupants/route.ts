@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
 import { z } from 'zod';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+import { requireActiveSession } from '@/lib/authz';
 import { canManageCorporateOccupants } from '@/lib/corporate-tenancy-access';
 
 type ActorRole = 'LANDLORD' | 'TENANT' | 'ADMIN';
+
+const ACTIVE_ROSTER_STATUSES = ['INVITED', 'PENDING', 'ACTIVE'];
 
 const occupantSchema = z.object({
   name: z.string().trim().min(1, 'Occupant name is required').max(100),
@@ -30,6 +31,7 @@ async function getManageableCorporateTenancy(
     },
     select: {
       id: true,
+      status: true,
       authorizedSignatoryUserId: true,
     },
   });
@@ -48,10 +50,9 @@ export async function GET(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const tenancy = await getManageableCorporateTenancy(
@@ -84,10 +85,9 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const tenancy = await getManageableCorporateTenancy(
@@ -103,8 +103,22 @@ export async function POST(
     );
   }
 
+  if (!ACTIVE_ROSTER_STATUSES.includes(tenancy.status)) {
+    return NextResponse.json(
+      { error: 'Occupant roster cannot be modified after the tenancy has ended.' },
+      { status: 409 },
+    );
+  }
+
+  let rawBody: unknown;
   try {
-    const body = occupantSchema.parse(await request.json());
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+
+  try {
+    const body = occupantSchema.parse(rawBody);
     const occupant = await prisma.corporateOccupant.create({
       data: {
         tenancyId: id,

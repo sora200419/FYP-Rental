@@ -13,6 +13,14 @@ function getResend(): Resend {
 }
 const FROM = process.env.EMAIL_FROM ?? 'RentalEase <onboarding@resend.dev>';
 
+function appBaseUrl(): string {
+  return (process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
+}
+
+function sanitizeSubject(s: string): string {
+  return s.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+}
+
 function h(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -21,17 +29,38 @@ function h(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function isSafeHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
 async function send(to: string, subject: string, html: string) {
+  const cleanSubject = sanitizeSubject(subject);
   try {
-    await getResend().emails.send({ from: FROM, to, subject, html });
+    const { error } = await getResend().emails.send({
+      from: FROM,
+      to,
+      subject: cleanSubject,
+      html,
+    });
+    if (error) {
+      console.error('[email] Resend API error:', {
+        subject: cleanSubject,
+        name: error.name,
+        message: error.message,
+      });
+    }
   } catch (err) {
-    console.error('[email] Failed to send:', { to, subject, err });
+    console.error('[email] Failed to send:', { subject: cleanSubject, err });
   }
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────────
 
 function base(title: string, body: string, cta?: { label: string; url: string }) {
+  const safeCta =
+    cta && isSafeHttpUrl(cta.url)
+      ? `<div style="margin-top:24px;"><a href="${h(cta.url)}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:600;">${h(cta.label)}</a></div>`
+      : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -46,7 +75,7 @@ function base(title: string, body: string, cta?: { label: string; url: string })
         <tr><td style="padding:28px 32px;">
           <h2 style="margin:0 0 12px;font-size:20px;color:#111827;">${title}</h2>
           ${body}
-          ${cta ? `<div style="margin-top:24px;"><a href="${cta.url}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-size:14px;font-weight:600;">${cta.label}</a></div>` : ''}
+          ${safeCta}
         </td></tr>
         <tr><td style="padding:16px 32px;border-top:1px solid #f3f4f6;">
           <p style="margin:0;font-size:12px;color:#9ca3af;">This email was sent by RentalEase Malaysia. Do not reply to this email.</p>
@@ -85,7 +114,7 @@ export async function sendWelcomeEmail(to: string, name: string, role: 'LANDLORD
       `Welcome, ${h(name)}!`,
       p(`Your ${roleLabel} account has been created. Complete identity verification from your dashboard to unlock restricted features.`) +
       p('You can still sign in, explore your dashboard, and set up your profile.'),
-      { label: 'Go to Dashboard', url: `${process.env.NEXTAUTH_URL}/dashboard/${roleLabel}` },
+      { label: 'Go to Dashboard', url: `${appBaseUrl()}/dashboard/${roleLabel}` },
     ),
   );
 }
@@ -97,8 +126,8 @@ export async function sendKycApprovedEmail(to: string, name: string) {
     base(
       'Identity Verified',
       p(`Hi ${h(name)}, your identity documents have been reviewed and approved.`) +
-      p('You can now accept tenancy invitations and use all features of RentalEase.'),
-      { label: 'Go to Dashboard', url: `${process.env.NEXTAUTH_URL}/dashboard` },
+      p('You can now use all features of RentalEase.'),
+      { label: 'Go to Dashboard', url: `${appBaseUrl()}/dashboard` },
     ),
   );
 }
@@ -114,7 +143,7 @@ export async function sendKycRejectedEmail(to: string, name: string, reason: str
         <p style="margin:0;font-size:14px;color:#dc2626;">${h(reason)}</p>
       </div>` +
       p('Please resubmit your identity verification with clearer photos.'),
-      { label: 'Resubmit Verification', url: `${process.env.NEXTAUTH_URL}/dashboard/kyc` },
+      { label: 'Resubmit Verification', url: `${appBaseUrl()}/dashboard/kyc` },
     ),
   );
 }
@@ -133,7 +162,7 @@ export async function sendInvitationEmail(
       'Tenancy Invitation',
       p(`Hi ${h(tenantName)}, ${h(landlordName)} has invited you to a tenancy at <strong>${h(propertyAddress)}</strong>.`) +
       p('Log in to your dashboard to review the details and accept or decline.'),
-      { label: 'View Invitation', url: `${process.env.NEXTAUTH_URL}${tenantTenancyHref(tenancyId)}` },
+      { label: 'View Invitation', url: `${appBaseUrl()}${tenantTenancyHref(tenancyId)}` },
     ),
   );
 }
@@ -151,7 +180,7 @@ export async function sendAgreementReadyEmail(
       'Agreement Ready for Review',
       p(`Hi ${h(tenantName)}, your landlord has finalised the tenancy agreement for <strong>${h(propertyAddress)}</strong>.`) +
       p('Please review and sign at your earliest convenience.'),
-      { label: 'Review Agreement', url: `${process.env.NEXTAUTH_URL}${tenantTenancyHref(tenancyId)}` },
+      { label: 'Review Agreement', url: `${appBaseUrl()}${tenantTenancyHref(tenancyId)}` },
     ),
   );
 }
@@ -176,7 +205,32 @@ export async function sendAgreementSignedEmail(
           ? 'The tenancy is now active and rent payments have been scheduled.'
           : 'The tenancy will become active, and rent payments will be scheduled, once you confirm the security deposit.',
       ),
-      { label: 'View Tenancy', url: `${process.env.NEXTAUTH_URL}/dashboard/landlord/tenancies/${tenancyId}` },
+      { label: 'View Tenancy', url: `${appBaseUrl()}/dashboard/landlord/tenancies/${tenancyId}` },
+    ),
+  );
+}
+
+export async function sendAgreementApprovedToTenantEmail(
+  to: string,
+  tenantName: string,
+  propertyAddress: string,
+  tenancyId: string,
+  tenancyIsActive: boolean,
+) {
+  await send(
+    to,
+    tenancyIsActive
+      ? 'Your tenancy agreement is approved — tenancy is now active'
+      : 'Your signed agreement has been approved',
+    base(
+      tenancyIsActive ? 'Tenancy Now Active' : 'Signed Agreement Approved',
+      p(`Hi ${h(tenantName)}, your landlord has approved your signed tenancy agreement for <strong>${h(propertyAddress)}</strong>.`) +
+      p(
+        tenancyIsActive
+          ? 'Your tenancy is now active and your rent payment schedule has been created. Move-in condition photos can now begin.'
+          : 'Please upload your security deposit proof and wait for landlord confirmation to activate your tenancy.',
+      ),
+      { label: 'View Tenancy', url: `${appBaseUrl()}${tenantTenancyHref(tenancyId)}` },
     ),
   );
 }
@@ -193,7 +247,7 @@ export async function sendPaymentApprovedEmail(
     base(
       'Payment Confirmed',
       p(`Hi ${h(tenantName)}, your rent payment of <strong>RM ${h(amount)}</strong> for ${h(month)} has been approved by your landlord.`),
-      { label: 'View Payments', url: `${process.env.NEXTAUTH_URL}/dashboard/tenant/payments` },
+      { label: 'View Payments', url: `${appBaseUrl()}/dashboard/tenant/payments` },
     ),
   );
 }
@@ -215,7 +269,7 @@ export async function sendPaymentRejectedEmail(
         <p style="margin:0;font-size:14px;color:#dc2626;">${h(reason)}</p>
       </div>` +
       p('Please upload a new proof from your payments page.'),
-      { label: 'View Payments', url: `${process.env.NEXTAUTH_URL}/dashboard/tenant/payments` },
+      { label: 'View Payments', url: `${appBaseUrl()}/dashboard/tenant/payments` },
     ),
   );
 }
@@ -233,7 +287,7 @@ export async function sendDepositSettlementEmail(
       'Deposit Settlement Started',
       p(`Hi ${h(tenantName)}, your landlord has initiated the deposit settlement process for <strong>${h(propertyAddress)}</strong>.`) +
       p('Please review the proposed deductions and respond to each one.'),
-      { label: 'Review Settlement', url: `${process.env.NEXTAUTH_URL}${tenantTenancyHref(tenancyId)}` },
+      { label: 'Review Settlement', url: `${appBaseUrl()}${tenantTenancyHref(tenancyId)}` },
     ),
   );
 }
@@ -251,7 +305,7 @@ export async function sendDepositRefundPaidEmail(
       'Deposit Refund Paid',
       p(`Hi ${h(tenantName)}, your landlord has transferred your deposit refund of <strong>RM ${h(amount)}</strong>.`) +
       p('Proof of payment has been uploaded to your tenancy page.'),
-      { label: 'View Tenancy', url: `${process.env.NEXTAUTH_URL}${tenantTenancyHref(tenancyId)}` },
+      { label: 'View Tenancy', url: `${appBaseUrl()}${tenantTenancyHref(tenancyId)}` },
     ),
   );
 }

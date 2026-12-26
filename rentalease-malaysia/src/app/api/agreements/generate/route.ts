@@ -1,7 +1,5 @@
 // src/app/api/agreements/generate/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import {
   buildAgreementEvent,
@@ -9,19 +7,21 @@ import {
 } from '@/lib/agreements/history';
 import { generateTenancyAgreement, translateAgreementOutputs } from '@/lib/ai';
 import { agreementGenerateLimit, enforceLimit } from '@/lib/ratelimit';
+import { requireActiveSession } from '@/lib/authz';
 import { z } from 'zod';
+
+export const maxDuration = 60;
+
+class AgreementLockedError extends Error {}
 
 const bodySchema = z.object({
   tenancyId: z.string().min(1),
 });
 
 export async function POST(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await request.json();
@@ -202,13 +202,32 @@ export async function POST(request: NextRequest) {
       console.error('Bilingual translation failed (non-blocking):', translationError);
     }
 
-    const currentRevisionCount = existingAgreement
-      ? await prisma.agreementRevision.count({
-          where: { agreementId: existingAgreement.id },
-        })
-      : 0;
-
     const agreement = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Tenancy" WHERE id = ${tenancyId} FOR UPDATE`;
+
+      const currentAgreement = await tx.agreement.findUnique({
+        where: { tenancyId },
+        select: { id: true, status: true },
+      });
+
+      if (
+        currentAgreement &&
+        (currentAgreement.status === 'SIGNED' ||
+          currentAgreement.status === 'PENDING_SIGNATURE_PROOF')
+      ) {
+        throw new AgreementLockedError(
+          'This agreement was signed while regeneration was in progress and can no longer be overwritten.',
+        );
+      }
+
+      const maxRev = currentAgreement
+        ? await tx.agreementRevision.aggregate({
+            where: { agreementId: currentAgreement.id },
+            _max: { versionNumber: true },
+          })
+        : null;
+      const versionNumber = (maxRev?._max.versionNumber ?? 0) + 1;
+
       const savedAgreement = await tx.agreement.upsert({
         where: { tenancyId },
         create: {
@@ -242,8 +261,6 @@ export async function POST(request: NextRequest) {
           redFlagsMs: true,
         },
       });
-
-      const versionNumber = currentRevisionCount + 1;
 
       await tx.agreementRevision.create({
         data: buildAgreementRevision({
@@ -287,6 +304,9 @@ export async function POST(request: NextRequest) {
       { status: 201 },
     );
   } catch (error) {
+    if (error instanceof AgreementLockedError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
     if (error instanceof z.ZodError)
       return NextResponse.json(
         { error: 'Invalid input', details: error.issues },

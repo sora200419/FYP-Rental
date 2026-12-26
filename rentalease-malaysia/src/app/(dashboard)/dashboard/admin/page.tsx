@@ -14,10 +14,10 @@ export default async function AdminDashboard() {
 
   const [totalUsers, pendingKycCount, totalProperties, unverifiedPropertiesCount] =
     await Promise.all([
-      prisma.user.count({ where: { role: { not: 'ADMIN' } } }),
-      prisma.kycSubmission.count({ where: { status: 'PENDING' } }),
-      prisma.property.count(),
-      prisma.property.count({ where: { isVerified: false } }),
+      prisma.user.count({ where: { role: { not: 'ADMIN' }, deletedAt: null } }),
+      prisma.kycSubmission.count({ where: { status: 'PENDING', user: { deletedAt: null } } }),
+      prisma.property.count({ where: { landlord: { deletedAt: null } } }),
+      prisma.property.count({ where: { isVerified: false, landlord: { deletedAt: null } } }),
     ]);
 
   const attention = getDashboardAttention({

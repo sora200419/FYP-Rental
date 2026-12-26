@@ -2,9 +2,10 @@ import { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import { prisma } from './prisma';
 import bcrypt from 'bcryptjs';
-import { loginRateLimit, enforceLimit } from './ratelimit';
+import { loginRateLimit, loginEmailRateLimit, enforceLimit } from './ratelimit';
 import { normalizeEmail } from './emailAddress';
 import { toLanguage } from './i18n';
+import { extractClientIp } from './requestIp';
 
 // Single generic message for both "no such user" and "wrong password". Returning
 // distinct messages would let attackers enumerate which emails are registered
@@ -15,6 +16,7 @@ const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
 export const authOptions: NextAuthOptions = {
   session: {
     strategy: 'jwt',
+    maxAge: 7 * 24 * 60 * 60, // 7 days
   },
   providers: [
     CredentialsProvider({
@@ -31,23 +33,20 @@ export const authOptions: NextAuthOptions = {
 
         const normalisedEmail = normalizeEmail(credentials.email);
 
-        // Rate limit: 5 attempts per (email, IP) tuple per 15 minutes.
-        // Keying on the tuple stops an attacker from locking out a victim's
-        // account by hammering their email from a single IP. The IP comes from
-        // x-forwarded-for (Vercel populates this) — if absent, we still rate
-        // limit by email alone to keep the protection rather than open the door.
-        const forwardedFor = req?.headers?.['x-forwarded-for'];
-        const ip = Array.isArray(forwardedFor)
-          ? forwardedFor[0]
-          : (forwardedFor?.split(',')[0]?.trim() ?? 'unknown');
+        // Rate limit: 5 attempts per (email, IP) tuple per 15 minutes, plus a
+        // secondary per-email cap (20/15m) to blunt distributed brute force.
+        const ip = extractClientIp(req?.headers ?? {}) ?? 'unknown';
         const limitKey = `${normalisedEmail}:${ip}`;
-        const { allowed, message } = await enforceLimit(
-          loginRateLimit,
-          limitKey,
-          'Too many login attempts. Please try again in 15 minutes.',
-        );
-        if (!allowed) {
-          throw new Error(message);
+        const rateLimitMsg = 'Too many login attempts. Please try again in 15 minutes.';
+        const [ipLimit, emailLimit] = await Promise.all([
+          enforceLimit(loginRateLimit, limitKey, rateLimitMsg),
+          enforceLimit(loginEmailRateLimit, normalisedEmail, rateLimitMsg),
+        ]);
+        if (!ipLimit.allowed) {
+          throw new Error(ipLimit.message);
+        }
+        if (!emailLimit.allowed) {
+          throw new Error(emailLimit.message);
         }
 
         // Find the user by email
@@ -120,35 +119,39 @@ export const authOptions: NextAuthOptions = {
         token.language = (user as { language: string }).language ?? 'en';
         token.isSuspended = (user as { isSuspended: boolean }).isSuspended ?? false;
       } else if (token.id) {
-        // Re-fetch suspension status AND passwordChangedAt on every subsequent
-        // request. Suspension takes effect immediately without requiring
-        // sign-out/sign-in. The passwordChangedAt comparison invalidates any
-        // JWT issued before the most recent password change — kicks out
-        // attackers holding a stolen JWT after the user does a password reset.
+        // Re-fetch suspension, deletion, role, name, language and passwordChangedAt
+        // on every subsequent request. Throwing on suspension/deletion immediately
+        // invalidates stale JWT cookies that proxy.ts alone cannot inspect.
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id as string },
-          select: { isSuspended: true, passwordChangedAt: true, deletedAt: true, language: true },
+          select: {
+            isSuspended: true,
+            passwordChangedAt: true,
+            deletedAt: true,
+            language: true,
+            name: true,
+            role: true,
+          },
         });
-        if (!dbUser || dbUser.deletedAt) {
-          // User was deleted (hard or soft) out from under this session — invalidate.
+        if (!dbUser || dbUser.deletedAt || dbUser.isSuspended) {
           throw new Error('Session invalidated');
         }
-        token.isSuspended = dbUser.isSuspended;
-        // Kept fresh like suspension, so a language change applies on the next request.
+        token.isSuspended = false;
         token.language = toLanguage(dbUser.language);
-        // token.iat is in seconds since epoch; passwordChangedAt is a Date.
+        token.name = dbUser.name;
+        token.role = dbUser.role;
+        // Compare at second precision since JWT `iat` is floored to whole seconds.
         if (
           dbUser.passwordChangedAt &&
           typeof token.iat === 'number' &&
-          token.iat * 1000 < dbUser.passwordChangedAt.getTime()
+          token.iat < Math.floor(dbUser.passwordChangedAt.getTime() / 1000)
         ) {
           throw new Error('Session invalidated by password change');
         }
       }
-      // Allow updating name/language via session update() call
+      // Only allow language updates via client session update(); name comes from DB.
       if (trigger === 'update') {
         if (updatedSession?.language) token.language = toLanguage(updatedSession.language);
-        if (updatedSession?.name) token.name = updatedSession.name;
       }
       return token;
     },
