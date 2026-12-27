@@ -23,6 +23,8 @@ import { canReviewConditionReport } from '@/lib/conditionReportWorkflow';
 import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
 import { depositProofFileHref, isPdfAssetUrl } from '@/lib/privateFiles';
 import CancelTenancyButton from '@/components/ui/CancelTenancyButton';
+import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
 import { toLanguage } from '@/lib/i18n';
 
 const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
@@ -95,6 +97,7 @@ export default async function TenancyDetailPage({
         select: {
           id: true, status: true, plainLanguageSummary: true,
           redFlags: true, negotiationNotes: true, negotiationRound: true,
+          contentHash: true, txHash: true, signedAt: true,
           createdAt: true, updatedAt: true,
           signatureProofs: {
             orderBy: { createdAt: 'desc' },
@@ -109,6 +112,22 @@ export default async function TenancyDetailPage({
               reviewedAt: true,
             },
           },
+        },
+      },
+      blockchainAnchors: {
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          recordType: true,
+          entityId: true,
+          label: true,
+          payloadHash: true,
+          txHash: true,
+          status: true,
+          blockNumber: true,
+          blockTimestamp: true,
+          lastError: true,
+          createdAt: true,
         },
       },
       rentPayments: { orderBy: { dueDate: 'asc' } },
@@ -840,6 +859,51 @@ export default async function TenancyDetailPage({
             </div>
           </div>
         )}
+
+        {/* Stage 1: On-Chain Proofs & Dispute Evidence Bundle */}
+        {tenancy.status !== 'INVITED' && (() => {
+          const anchorItems: AnchorPanelItem[] = tenancy.blockchainAnchors.map((a) => ({
+            id: a.id,
+            referenceCode: formatAnchorReferenceCode(a.id),
+            recordType: a.recordType,
+            entityId: a.entityId,
+            label: a.label,
+            payloadHash: a.payloadHash,
+            txHash: a.txHash,
+            status: a.status,
+            blockNumber: a.blockNumber,
+            blockTimestamp: a.blockTimestamp?.toISOString() ?? null,
+            lastError: a.lastError,
+            createdAt: a.createdAt.toISOString(),
+            isLegacyFallback: false,
+          }));
+          if (
+            !anchorItems.some((a) => a.recordType === 'AGREEMENT_TEXT') &&
+            tenancy.agreement?.contentHash
+          ) {
+            anchorItems.unshift({
+              id: `legacy-${tenancy.agreement.id}`,
+              referenceCode: formatAnchorReferenceCode(tenancy.agreement.id),
+              recordType: 'AGREEMENT_TEXT',
+              entityId: tenancy.agreement.id,
+              label: defaultAnchorLabel('AGREEMENT_TEXT'),
+              payloadHash: tenancy.agreement.contentHash.toLowerCase(),
+              txHash: tenancy.agreement.txHash,
+              status: tenancy.agreement.txHash ? 'LEGACY' : 'PENDING',
+              blockNumber: null,
+              blockTimestamp: null,
+              lastError: null,
+              createdAt: (tenancy.agreement.signedAt ?? tenancy.agreement.createdAt).toISOString(),
+              isLegacyFallback: true,
+            });
+          }
+          return (
+            <TenancyBlockchainPanel
+              tenancyId={tenancy.id}
+              initialAnchors={anchorItems}
+            />
+          );
+        })()}
       </div>
     </div>
   );

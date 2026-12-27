@@ -39,3 +39,18 @@ export function buildReceiptPdfContentDisposition(
 
   return `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
+
+export function buildEvidenceBundleContentDisposition(
+  tenancyId: string,
+  format: 'pdf' | 'json',
+): string {
+  const shortId =
+    tenancyId
+      .replace(/[^A-Za-z0-9]/g, '')
+      .slice(-8)
+      .toUpperCase() || 'TENANCY';
+  const ext = format === 'json' ? 'json' : 'pdf';
+  const prefix = format === 'json' ? 'evidence-manifest' : 'evidence-bundle';
+  const filename = `${prefix}-${shortId}.${ext}`;
+  return `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}

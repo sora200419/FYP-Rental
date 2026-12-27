@@ -338,6 +338,65 @@ async function main() {
     update: {},
   });
 
+  // Demo Stage 1 BlockchainAnchor records (PENDING — awaiting real Sepolia RPC in dev)
+  const demoAgreementHash = sha256Hex(ACTIVE_AGREEMENT_TEXT);
+  await prisma.blockchainAnchor.upsert({
+    where: {
+      recordType_entityId: {
+        recordType: 'AGREEMENT_TEXT',
+        entityId: 'seed-agreement-active-01',
+      },
+    },
+    create: {
+      tenancyId: activeTenancy.id,
+      recordType: 'AGREEMENT_TEXT',
+      entityId: 'seed-agreement-active-01',
+      label: 'Digital Tenancy Agreement',
+      payloadHash: demoAgreementHash,
+      payloadPrefix: 'RentalEase:sha256:',
+      network: 'sepolia',
+      status: 'PENDING',
+    },
+    update: {},
+  });
+
+  const demoConditionHash = sha256Hex(
+    JSON.stringify({
+      checklistItems: [],
+      counterNote: null,
+      electricityMeterKwh: '1420.50',
+      id: 'seed-report-movein-01',
+      meterNotes: 'TNB smart meter located at Level 12 riser room; water meter near balcony ledge.',
+      notes: 'Unit handed over freshly painted with 2 access cards and master bedroom keys.',
+      photos: [],
+      reviewedAt: '2026-01-01T05:30:00.000Z',
+      schema: 'rentalease.condition-report.v1',
+      status: 'ACCEPTED',
+      tenancyId: activeTenancy.id,
+      type: 'MOVE_IN',
+      waterMeterM3: '312.80',
+    }),
+  );
+  await prisma.blockchainAnchor.upsert({
+    where: {
+      recordType_entityId: {
+        recordType: 'CONDITION_REPORT',
+        entityId: 'seed-report-movein-01',
+      },
+    },
+    create: {
+      tenancyId: activeTenancy.id,
+      recordType: 'CONDITION_REPORT',
+      entityId: 'seed-report-movein-01',
+      label: 'Move-In Condition Report Snapshot',
+      payloadHash: demoConditionHash,
+      payloadPrefix: 'RentalEase:v1:CONDITION_REPORT:sha256:',
+      network: 'sepolia',
+      status: 'PENDING',
+    },
+    update: {},
+  });
+
   // Sample messages & notification
   await prisma.message.upsert({
     where: { id: 'seed-msg-01' },

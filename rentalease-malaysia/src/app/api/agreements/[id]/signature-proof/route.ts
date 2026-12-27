@@ -7,6 +7,7 @@ import { validateUpload } from '@/lib/uploadValidation';
 import { signatureProofFileHref } from '@/lib/privateFiles';
 import { requireActiveSession } from '@/lib/authz';
 import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
+import { sha256Buffer } from '@/lib/evidenceHash';
 
 export async function POST(
   request: Request,
@@ -153,6 +154,7 @@ export async function POST(
           originalName: file.name,
           mimeType: file.mimeType,
           fileSize: file.size,
+          fileSha256: sha256Buffer(file.buffer),
           status: 'UNDER_REVIEW',
         },
       });

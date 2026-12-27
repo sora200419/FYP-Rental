@@ -22,6 +22,7 @@ import {
 import { INVITATION_EXPIRY_DAYS } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { addCalendarDaysIso, malaysiaTodayIso } from '@/lib/malaysiaTime';
+import { processPendingAnchorsForCron } from '@/lib/blockchainAnchors';
 
 export const maxDuration = 60;
 
@@ -270,10 +271,23 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // 4. Retry pending/failed blockchain anchors, backfill legacy agreements, and sync receipts.
+  let anchorsRetried = 0;
+  let anchorsConfirmed = 0;
+  try {
+    const anchorSummary = await processPendingAnchorsForCron();
+    anchorsRetried = anchorSummary.anchorsRetried;
+    anchorsConfirmed = anchorSummary.anchorsConfirmed;
+  } catch (error) {
+    console.error('[cron] Blockchain anchor catch-up failed:', error);
+  }
+
   return NextResponse.json({
     expired: expiredCount,
     expiredInvitations,
     notified30Days: notifiedCounts[30] ?? 0,
     notified7Days: notifiedCounts[7] ?? 0,
+    anchorsRetried,
+    anchorsConfirmed,
   });
 }

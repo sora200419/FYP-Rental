@@ -18,6 +18,7 @@ const COPY = {
     navFeatures: 'Features',
     navCalculator: 'Stamp Duty',
     navRoles: 'For You',
+    navVerify: 'Verify',
     heroTitle: 'Malaysian tenancies, drafted clearly and proven on-chain.',
     heroSub:
       'RentalEase Malaysia brings AI-assisted tenancy agreements, IC-masked PDPA privacy, DuitNow payment tracking, photo condition comparisons, and Sepolia hash anchoring into one structured workflow.',
@@ -88,6 +89,7 @@ const COPY = {
     navFeatures: 'Ciri-ciri',
     navCalculator: 'Duti Setem',
     navRoles: 'Untuk Anda',
+    navVerify: 'Sahkan',
     heroTitle: 'Penyewaan Malaysia, digubal jelas dan dibuktikan di rantaian blok.',
     heroSub:
       'RentalEase Malaysia menyatukan perjanjian berbantukan AI, privasi MyKad patuh PDPA, penjejakan bayaran DuitNow, perbandingan foto keadaan rumah, dan sauh hash Sepolia dalam satu aliran kerja.',
@@ -184,6 +186,9 @@ export default function LandingPageClient({
             <a href="#roles" className="hover:text-white transition-colors">
               {c.navRoles}
             </a>
+            <Link href="/verify" className="text-[#E8B84B] hover:text-white transition-colors">
+              {c.navVerify}
+            </Link>
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
@@ -414,7 +419,12 @@ export default function LandingPageClient({
             <p className="font-serif text-base font-bold text-white">
               RentalEase <span className="text-[#E8B84B]">Malaysia</span>
             </p>
-            <p className="text-xs text-white/45 mt-0.5">{c.footerTag}</p>
+            <p className="text-xs text-white/45 mt-0.5">
+              {c.footerTag} ·{' '}
+              <Link href="/verify" className="text-[#E8B84B] hover:underline">
+                {c.navVerify}
+              </Link>
+            </p>
           </div>
           <p className="max-w-md text-[11px] text-white/40 sm:text-right leading-relaxed">
             {c.footerNote}

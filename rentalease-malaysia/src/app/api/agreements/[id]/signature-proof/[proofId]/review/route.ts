@@ -7,6 +7,8 @@ import { sendAgreementApprovedToTenantEmail, sendAgreementSignedEmail } from '@/
 import { getTenancyStatusAfterAgreementSignatureApproval } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
+import { createAndBroadcastAnchor, defaultAnchorLabel } from '@/lib/blockchainAnchors';
+import { computeSignatureProofHash } from '@/lib/evidenceHash';
 
 export async function PATCH(
   request: Request,
@@ -293,6 +295,41 @@ export async function PATCH(
         ),
       );
     }
+    tasks.push(
+      (async () => {
+        const freshProof = await prisma.agreementSignatureProof.findUnique({
+          where: { id: proofId },
+          select: {
+            id: true,
+            agreementId: true,
+            originalName: true,
+            mimeType: true,
+            fileSize: true,
+            fileSha256: true,
+            reviewedAt: true,
+          },
+        });
+        if (!freshProof) return;
+        const payloadHash = computeSignatureProofHash({
+          fileSha256: freshProof.fileSha256,
+          agreementId: freshProof.agreementId,
+          proofId: freshProof.id,
+          originalName: freshProof.originalName,
+          mimeType: freshProof.mimeType,
+          fileSize: freshProof.fileSize,
+          reviewedAt: freshProof.reviewedAt,
+        });
+        await createAndBroadcastAnchor({
+          tenancyId,
+          recordType: 'SIGNATURE_PROOF',
+          entityId: proofId,
+          label: defaultAnchorLabel('SIGNATURE_PROOF'),
+          payloadHash,
+        });
+      })().catch((err: unknown) => {
+        console.error('[Blockchain] Signature proof anchor failed:', err);
+      }),
+    );
     await Promise.allSettled(tasks);
   });
 

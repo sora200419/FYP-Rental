@@ -1,6 +1,6 @@
 // src/lib/blockchain.ts
 // Server-only — never import from a 'use client' component.
-// Handles broadcasting document hashes to the Ethereum Sepolia testnet.
+// Handles broadcasting and verifying document/evidence SHA-256 hashes on Ethereum Sepolia.
 
 import { ethers } from 'ethers';
 import { withDistributedLock } from './ratelimit';
@@ -8,34 +8,73 @@ import { withDistributedLock } from './ratelimit';
 const SEPOLIA_CHAIN_ID = 11155111;
 const SEPOLIA_NETWORK = ethers.Network.from(SEPOLIA_CHAIN_ID);
 
+export type BlockchainRecordType =
+  | 'AGREEMENT_TEXT'
+  | 'SIGNATURE_PROOF'
+  | 'CONDITION_REPORT'
+  | 'DEPOSIT_SETTLEMENT';
+
+const LEGACY_PAYLOAD_RE = /^RentalEase:sha256:([a-f0-9]{64})$/i;
+const V1_PAYLOAD_RE =
+  /^RentalEase:v1:(AGREEMENT_TEXT|SIGNATURE_PROOF|CONDITION_REPORT|DEPOSIT_SETTLEMENT):sha256:([a-f0-9]{64})$/i;
+
 function createSepoliaProvider(rpcUrl: string) {
   return new ethers.JsonRpcProvider(rpcUrl, SEPOLIA_NETWORK, {
     staticNetwork: SEPOLIA_NETWORK,
   });
 }
 
-// ── anchorHashToBlockchain ──────────────────────────────────────────────────
-//
-// Takes the SHA-256 hex string of a signed agreement and embeds it as the
-// data payload of a zero-value Ethereum transaction on the Sepolia testnet.
-//
-// Why this works as proof:
-//   - Every Ethereum transaction is permanently stored on thousands of nodes
-//     worldwide. No single party — including us — can delete or modify it.
-//   - The transaction's data field contains our document hash. Anyone can
-//     decode it and verify it matches the stored rawContent.
-//   - The transaction timestamp is set by the network, not by us, so it
-//     cannot be backdated.
-//
-// Returns the transaction hash (txHash), which is the 66-character hex string
-// that can be looked up at https://sepolia.etherscan.io/tx/{txHash}.
-//
-// Throws if the broadcast fails — the caller should handle this gracefully
-// and not block the signing flow on a blockchain failure.
+export function isSepoliaConfigured(): boolean {
+  return Boolean(process.env.SEPOLIA_RPC_URL && process.env.BLOCKCHAIN_PRIVATE_KEY);
+}
 
-export async function anchorHashToBlockchain(
+export function getPlatformWalletAddress(): string | null {
+  const key = process.env.BLOCKCHAIN_PRIVATE_KEY;
+  if (!key) return null;
+  try {
+    return new ethers.Wallet(key).address;
+  } catch {
+    return null;
+  }
+}
+
+export function buildOnChainPayload(
   contentHash: string,
-): Promise<string> {
+  recordType: BlockchainRecordType = 'AGREEMENT_TEXT',
+): { prefix: string; message: string } {
+  const normalized = contentHash.trim().toLowerCase();
+  if (recordType === 'AGREEMENT_TEXT') {
+    const prefix = 'RentalEase:sha256:';
+    return { prefix, message: `${prefix}${normalized}` };
+  }
+  const prefix = `RentalEase:v1:${recordType}:sha256:`;
+  return { prefix, message: `${prefix}${normalized}` };
+}
+
+export function parseOnChainPayload(
+  decoded: string,
+): { recordType: BlockchainRecordType; hash: string } | null {
+  const legacyMatch = decoded.match(LEGACY_PAYLOAD_RE);
+  if (legacyMatch) {
+    return {
+      recordType: 'AGREEMENT_TEXT',
+      hash: legacyMatch[1].toLowerCase(),
+    };
+  }
+  const v1Match = decoded.match(V1_PAYLOAD_RE);
+  if (v1Match) {
+    return {
+      recordType: v1Match[1].toUpperCase() as BlockchainRecordType,
+      hash: v1Match[2].toLowerCase(),
+    };
+  }
+  return null;
+}
+
+export async function anchorRecordToBlockchain(
+  contentHash: string,
+  recordType: BlockchainRecordType = 'AGREEMENT_TEXT',
+): Promise<{ txHash: string; signerAddress: string; payloadPrefix: string }> {
   if (!process.env.BLOCKCHAIN_PRIVATE_KEY) {
     throw new Error(
       'BLOCKCHAIN_PRIVATE_KEY is not set in environment variables',
@@ -55,8 +94,7 @@ export async function anchorHashToBlockchain(
     provider,
   );
 
-  // Self-describing UTF-8 payload: "RentalEase:sha256:<64-char-hex-hash>"
-  const message = `RentalEase:sha256:${contentHash}`;
+  const { prefix, message } = buildOnChainPayload(contentHash, recordType);
   const data = ethers.hexlify(ethers.toUtf8Bytes(message));
 
   // Serialise concurrent signings sharing the same wallet to prevent nonce collisions.
@@ -71,12 +109,21 @@ export async function anchorHashToBlockchain(
       }),
   );
 
-  // Return tx.hash right after broadcast so signing does not wait ~12s for mining.
-  return tx.hash;
+  return {
+    txHash: tx.hash,
+    signerAddress: wallet.address,
+    payloadPrefix: prefix,
+  };
 }
 
-// ── verifyHashOnChain (utility for FYP demonstration & verification) ─────────
-//
+// Backwards-compatible wrapper returning only the txHash string.
+export async function anchorHashToBlockchain(
+  contentHash: string,
+): Promise<string> {
+  const result = await anchorRecordToBlockchain(contentHash, 'AGREEMENT_TEXT');
+  return result.txHash;
+}
+
 // Fetches the transaction and receipt from Sepolia, requires confirmed success
 // (receipt.status === 1), optionally verifies the sender matches our anchoring
 // wallet, and decodes the embedded document hash.
@@ -102,12 +149,8 @@ export async function verifyHashOnChain(
       if (tx.from.toLowerCase() !== expectedFrom) return null;
     }
 
-    // Decode the hex data field back to a UTF-8 string
     const decoded = ethers.toUtf8String(tx.data);
-
-    // Check it matches our format and extract the hash
-    const match = decoded.match(/^RentalEase:sha256:([a-f0-9]{64})$/);
-    return match ? match[1] : null;
+    return parseOnChainPayload(decoded)?.hash ?? null;
   } catch {
     return null;
   }
@@ -128,13 +171,14 @@ export interface SepoliaVerificationResult {
   blockNumber: number | null;
   blockTimestamp: string | null;
   onChainHash: string | null;
+  onChainRecordType?: BlockchainRecordType | null;
   signerMatchesPlatform: boolean | null;
   message: string;
 }
 
-export async function verifyAgreementOnSepolia(
+export async function verifyTransactionOnSepolia(
   txHash: string,
-  expectedContentHash: string,
+  expectedContentHash?: string | null,
 ): Promise<SepoliaVerificationResult> {
   const etherscanUrl = `https://sepolia.etherscan.io/tx/${encodeURIComponent(txHash)}`;
 
@@ -146,6 +190,7 @@ export async function verifyAgreementOnSepolia(
       blockNumber: null,
       blockTimestamp: null,
       onChainHash: null,
+      onChainRecordType: null,
       signerMatchesPlatform: null,
       message: 'Sepolia RPC is not configured on this server. You can verify directly on Etherscan.',
     };
@@ -159,8 +204,9 @@ export async function verifyAgreementOnSepolia(
       blockNumber: null,
       blockTimestamp: null,
       onChainHash: null,
+      onChainRecordType: null,
       signerMatchesPlatform: null,
-      message: 'The stored transaction hash is malformed.',
+      message: 'The transaction hash is malformed.',
     };
   }
 
@@ -179,6 +225,7 @@ export async function verifyAgreementOnSepolia(
         blockNumber: null,
         blockTimestamp: null,
         onChainHash: null,
+        onChainRecordType: null,
         signerMatchesPlatform: null,
         message: 'Transaction was not found on Ethereum Sepolia.',
       };
@@ -192,6 +239,7 @@ export async function verifyAgreementOnSepolia(
         blockNumber: null,
         blockTimestamp: null,
         onChainHash: null,
+        onChainRecordType: null,
         signerMatchesPlatform: null,
         message: 'Transaction is broadcast and waiting to be mined on Sepolia.',
       };
@@ -205,6 +253,7 @@ export async function verifyAgreementOnSepolia(
         blockNumber: receipt.blockNumber,
         blockTimestamp: null,
         onChainHash: null,
+        onChainRecordType: null,
         signerMatchesPlatform: null,
         message: 'The on-chain transaction reverted or failed.',
       };
@@ -233,18 +282,37 @@ export async function verifyAgreementOnSepolia(
     }
 
     let onChainHash: string | null = null;
+    let onChainRecordType: BlockchainRecordType | null = null;
     if (tx?.data && tx.data !== '0x') {
       try {
         const decoded = ethers.toUtf8String(tx.data);
-        const match = decoded.match(/^RentalEase:sha256:([a-f0-9]{64})$/);
-        onChainHash = match ? match[1] : null;
+        const parsed = parseOnChainPayload(decoded);
+        onChainHash = parsed?.hash ?? null;
+        onChainRecordType = parsed?.recordType ?? null;
       } catch {
         onChainHash = null;
+        onChainRecordType = null;
       }
     }
 
-    const expectedLower = expectedContentHash.toLowerCase();
-    if (!onChainHash || onChainHash.toLowerCase() !== expectedLower) {
+    if (!onChainHash) {
+      return {
+        status: 'MISMATCH',
+        txHash,
+        etherscanUrl,
+        blockNumber: receipt.blockNumber,
+        blockTimestamp,
+        onChainHash: null,
+        onChainRecordType: null,
+        signerMatchesPlatform,
+        message: 'This transaction does not contain a valid RentalEase SHA-256 payload.',
+      };
+    }
+
+    if (
+      expectedContentHash &&
+      onChainHash.toLowerCase() !== expectedContentHash.toLowerCase()
+    ) {
       return {
         status: 'MISMATCH',
         txHash,
@@ -252,8 +320,9 @@ export async function verifyAgreementOnSepolia(
         blockNumber: receipt.blockNumber,
         blockTimestamp,
         onChainHash,
+        onChainRecordType,
         signerMatchesPlatform,
-        message: 'The on-chain payload hash does not match the agreement fingerprint.',
+        message: 'The on-chain payload hash does not match the record fingerprint.',
       };
     }
 
@@ -265,6 +334,7 @@ export async function verifyAgreementOnSepolia(
         blockNumber: receipt.blockNumber,
         blockTimestamp,
         onChainHash,
+        onChainRecordType,
         signerMatchesPlatform,
         message: 'The transaction matches the hash, but its sender does not match the platform anchoring wallet.',
       };
@@ -277,8 +347,11 @@ export async function verifyAgreementOnSepolia(
       blockNumber: receipt.blockNumber,
       blockTimestamp,
       onChainHash,
+      onChainRecordType,
       signerMatchesPlatform,
-      message: 'Verified on Ethereum Sepolia — on-chain SHA-256 hash matches this agreement.',
+      message: expectedContentHash
+        ? 'Verified on Ethereum Sepolia — on-chain SHA-256 hash matches this record.'
+        : 'Verified on Ethereum Sepolia — valid RentalEase SHA-256 proof found on-chain.',
     };
   } catch (error) {
     console.error('Sepolia verification error:', error);
@@ -289,8 +362,16 @@ export async function verifyAgreementOnSepolia(
       blockNumber: null,
       blockTimestamp: null,
       onChainHash: null,
+      onChainRecordType: null,
       signerMatchesPlatform: null,
       message: 'Could not reach the Sepolia RPC endpoint right now. Please try again shortly.',
     };
   }
+}
+
+export async function verifyAgreementOnSepolia(
+  txHash: string,
+  expectedContentHash: string,
+): Promise<SepoliaVerificationResult> {
+  return verifyTransactionOnSepolia(txHash, expectedContentHash);
 }

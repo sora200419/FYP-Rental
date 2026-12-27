@@ -240,6 +240,7 @@ model Tenancy {
   depositProofs        DepositProof[]
   coTenants            CoTenant[]
   corporateOccupants   CorporateOccupant[]
+  blockchainAnchors    BlockchainAnchor[]
 
   @@index([tenantId])
   @@index([roomId])
@@ -368,6 +369,7 @@ model AgreementSignatureProof {
   originalName    String
   mimeType        String
   fileSize        Int
+  fileSha256      String?
   status          AgreementSignatureProofStatus @default(UNDER_REVIEW)
   rejectionReason String?                       @db.Text
   reviewedById    String?
@@ -511,6 +513,7 @@ model ConditionPhoto {
   caption     String?   @db.Text
   capturedAt  DateTime?
   cameraModel String?
+  fileSha256  String?
   createdAt   DateTime  @default(now())
 
   reportId String
@@ -714,6 +717,7 @@ model DepositRefund {
 
   paidProofUrl      String?
   paidProofPublicId String?
+  paidProofSha256   String?
   paidAt            DateTime?
 
   createdAt DateTime @default(now())
@@ -887,4 +891,49 @@ enum KycStatus {
   PENDING
   APPROVED
   REJECTED
+}
+
+// ─── BLOCKCHAIN ANCHOR ───────────────────────────────────────────────────────
+// Tracks multi-milestone SHA-256 hash proofs anchored to Ethereum Sepolia
+// (agreement text, signed hard-copy PDF/scan, condition reports, deposit settlement).
+// Stores hashes and generic non-PII labels only — never personal data (PDPA 2010).
+model BlockchainAnchor {
+  id             String           @id @default(cuid())
+  tenancyId      String
+  tenancy        Tenancy          @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  recordType     AnchorRecordType
+  entityId       String
+  label          String
+  payloadHash    String
+  payloadPrefix  String           @default("RentalEase:sha256:")
+  txHash         String?          @unique
+  network        String           @default("sepolia")
+  status         AnchorStatus     @default(PENDING)
+  blockNumber    Int?
+  blockTimestamp DateTime?
+  signerAddress  String?
+  attempts       Int              @default(0)
+  lastAttemptAt  DateTime?
+  lastError      String?          @db.Text
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@unique([recordType, entityId])
+  @@index([tenancyId, createdAt])
+  @@index([status, attempts, lastAttemptAt])
+  @@index([payloadHash])
+}
+
+enum AnchorRecordType {
+  AGREEMENT_TEXT
+  SIGNATURE_PROOF
+  CONDITION_REPORT
+  DEPOSIT_SETTLEMENT
+}
+
+enum AnchorStatus {
+  PENDING
+  BROADCAST
+  CONFIRMED
+  FAILED
 }

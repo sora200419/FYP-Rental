@@ -102,6 +102,7 @@ interface AgreementPDFProps {
   signedAt?: Date | null;
   signedByIp?: string | null;
   txHash?: string | null;
+  verifyUrl?: string | null;
   // Corporate lease metadata
   leasePartyType?: string | null;
   companyName?: string | null;
@@ -136,6 +137,7 @@ export function AgreementPDF({
   signedAt,
   signedByIp,
   txHash,
+  verifyUrl,
   leasePartyType,
   companyName,
   companyRegistrationNo,
@@ -210,6 +212,12 @@ export function AgreementPDF({
               <View style={styles.auditRow}>
                 <Text style={styles.auditLabel}>Blockchain Tx</Text>
                 <Text style={styles.auditValue}>{txHash}</Text>
+              </View>
+            )}
+            {verifyUrl && (
+              <View style={styles.auditRow}>
+                <Text style={styles.auditLabel}>Public Verification</Text>
+                <Text style={styles.auditValue}>{verifyUrl}</Text>
               </View>
             )}
           </View>

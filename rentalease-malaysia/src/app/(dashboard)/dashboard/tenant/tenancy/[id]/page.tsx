@@ -30,6 +30,8 @@ import {
   refundProofFileHref,
 } from '@/lib/privateFiles';
 import { tenantMessagesHref } from '@/lib/tenantLinks';
+import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
 import { t, toLanguage, type MessageKey } from '@/lib/i18n';
 
 
@@ -87,6 +89,22 @@ export default async function TenantTenancyPage({
           revisions: { orderBy: { versionNumber: 'desc' } },
           changeRequests: { orderBy: { createdAt: 'desc' } },
           signatureProofs: { orderBy: { createdAt: 'desc' } },
+        },
+      },
+      blockchainAnchors: {
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          recordType: true,
+          entityId: true,
+          label: true,
+          payloadHash: true,
+          txHash: true,
+          status: true,
+          blockNumber: true,
+          blockTimestamp: true,
+          lastError: true,
+          createdAt: true,
         },
       },
       corporateOccupants: {
@@ -727,6 +745,51 @@ export default async function TenantTenancyPage({
             </p>
           </div>
         )}
+
+        {/* Stage 1: On-Chain Proofs & Dispute Evidence Bundle */}
+        {tenancy.status !== 'INVITED' && (() => {
+          const anchorItems: AnchorPanelItem[] = tenancy.blockchainAnchors.map((a) => ({
+            id: a.id,
+            referenceCode: formatAnchorReferenceCode(a.id),
+            recordType: a.recordType,
+            entityId: a.entityId,
+            label: a.label,
+            payloadHash: a.payloadHash,
+            txHash: a.txHash,
+            status: a.status,
+            blockNumber: a.blockNumber,
+            blockTimestamp: a.blockTimestamp?.toISOString() ?? null,
+            lastError: a.lastError,
+            createdAt: a.createdAt.toISOString(),
+            isLegacyFallback: false,
+          }));
+          if (
+            !anchorItems.some((a) => a.recordType === 'AGREEMENT_TEXT') &&
+            tenancy.agreement?.contentHash
+          ) {
+            anchorItems.unshift({
+              id: `legacy-${tenancy.agreement.id}`,
+              referenceCode: formatAnchorReferenceCode(tenancy.agreement.id),
+              recordType: 'AGREEMENT_TEXT',
+              entityId: tenancy.agreement.id,
+              label: defaultAnchorLabel('AGREEMENT_TEXT'),
+              payloadHash: tenancy.agreement.contentHash.toLowerCase(),
+              txHash: tenancy.agreement.txHash,
+              status: tenancy.agreement.txHash ? 'LEGACY' : 'PENDING',
+              blockNumber: null,
+              blockTimestamp: null,
+              lastError: null,
+              createdAt: (tenancy.agreement.signedAt ?? tenancy.agreement.createdAt).toISOString(),
+              isLegacyFallback: true,
+            });
+          }
+          return (
+            <TenancyBlockchainPanel
+              tenancyId={tenancy.id}
+              initialAnchors={anchorItems}
+            />
+          );
+        })()}
       </div>
     </div>
   );

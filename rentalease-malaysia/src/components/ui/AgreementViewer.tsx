@@ -1167,7 +1167,7 @@ export default function AgreementViewer({
                   ) : (
                     <p className="text-[11px] text-gray-500 mt-0.5">Blockchain anchoring is still in progress.</p>
                   )}
-                  <VerifyOnSepoliaButton agreementId={agreementId} />
+                  <VerifyOnSepoliaButton agreementId={agreementId} hasTxHash={Boolean(txHash)} />
                 </div>
               </div>
             </div>

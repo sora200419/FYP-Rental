@@ -154,6 +154,22 @@ export const messageRateLimit = new Ratelimit({
   analytics: true,
 });
 
+// Public verification portal: 30 lookups per IP per 10 minutes.
+export const publicVerifyRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(30, '10 m'),
+  prefix: 'rl:verify:public',
+  analytics: true,
+});
+
+// Manual on-chain anchor retries: 10 per user per 15 minutes.
+export const anchorRetryRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(10, '15 m'),
+  prefix: 'rl:anchor:retry',
+  analytics: true,
+});
+
 /**
  * Helper: try to enforce a rate limit and return whether the request should
  * proceed. Swallows Redis outages (logs them) and returns true so we don't

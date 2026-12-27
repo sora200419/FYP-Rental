@@ -9,7 +9,7 @@ import {
 } from '@/lib/agreements/history';
 import { createNotification } from '@/lib/notifications';
 import { sendSystemMessage } from '@/lib/messages';
-import { anchorHashToBlockchain } from '@/lib/blockchain';
+import { createAndBroadcastAnchor, defaultAnchorLabel } from '@/lib/blockchainAnchors';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
 import { extractClientIp } from '@/lib/requestIp';
@@ -205,8 +205,13 @@ export async function PATCH(
 
     after(async () => {
       try {
-        const txHash = await anchorHashToBlockchain(contentHash);
-        await prisma.agreement.update({ where: { id }, data: { txHash } });
+        await createAndBroadcastAnchor({
+          tenancyId: agreement.tenancyId,
+          recordType: 'AGREEMENT_TEXT',
+          entityId: id,
+          label: defaultAnchorLabel('AGREEMENT_TEXT'),
+          payloadHash: contentHash,
+        });
       } catch (err) {
         console.error('[Blockchain] Anchor failed:', err);
       }

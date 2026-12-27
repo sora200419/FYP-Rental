@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireActiveSession } from '@/lib/authz';
 import { createNotification } from '@/lib/notifications';
@@ -8,6 +8,8 @@ import {
   CONDITION_REPORT_COUNTER_REVIEW_STATUS,
   CONDITION_REPORT_INITIAL_REVIEW_STATUSES,
 } from '@/lib/conditionReportWorkflow';
+import { createAndBroadcastAnchor, defaultAnchorLabel } from '@/lib/blockchainAnchors';
+import { computeConditionReportHash } from '@/lib/evidenceHash';
 
 export async function PATCH(
   _request: Request,
@@ -119,6 +121,54 @@ export async function PATCH(
       ? `/dashboard/landlord/tenancies/${report.tenancyId}/conditions`
       : getTenantConditionsHref(report.tenancyId),
   );
+
+  after(async () => {
+    try {
+      const fullReport = await prisma.conditionReport.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          tenancyId: true,
+          type: true,
+          status: true,
+          notes: true,
+          counterNote: true,
+          electricityMeterKwh: true,
+          waterMeterM3: true,
+          meterNotes: true,
+          reviewedAt: true,
+          photos: {
+            select: {
+              id: true,
+              room: true,
+              caption: true,
+              fileSha256: true,
+              publicId: true,
+              capturedAt: true,
+              cameraModel: true,
+            },
+          },
+          checklistItems: {
+            select: {
+              area: true,
+              completionReason: true,
+            },
+          },
+        },
+      });
+      if (!fullReport) return;
+      const payloadHash = computeConditionReportHash(fullReport);
+      await createAndBroadcastAnchor({
+        tenancyId: fullReport.tenancyId,
+        recordType: 'CONDITION_REPORT',
+        entityId: fullReport.id,
+        label: defaultAnchorLabel('CONDITION_REPORT', fullReport.type),
+        payloadHash,
+      });
+    } catch (err) {
+      console.error('[Blockchain] Condition report anchor failed:', err);
+    }
+  });
 
   return NextResponse.json({ ok: true });
 }

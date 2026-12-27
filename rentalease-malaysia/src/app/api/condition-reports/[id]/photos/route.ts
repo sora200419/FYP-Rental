@@ -9,6 +9,7 @@ import {
   extractPhotoExifFromBuffer,
   extractPhotoExifFromCloudinaryMetadata,
 } from '@/lib/exif';
+import { sha256Buffer } from '@/lib/evidenceHash';
 
 const MAX_PHOTOS_PER_REPORT = 40;
 const MAX_ROOM_LENGTH = 80;
@@ -170,6 +171,7 @@ export async function POST(
           caption,
           capturedAt,
           cameraModel,
+          fileSha256: sha256Buffer(validation.file.buffer),
           reportId,
           uploadedById: session.user.id,
         },

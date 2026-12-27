@@ -10,6 +10,8 @@ import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
 import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
 import { isPdfAssetUrl, refundProofFileHref } from '@/lib/privateFiles';
+import { computeDepositSettlementHash, sha256Buffer } from '@/lib/evidenceHash';
+import { createAndBroadcastAnchor, defaultAnchorLabel } from '@/lib/blockchainAnchors';
 
 export async function POST(
   request: NextRequest,
@@ -45,6 +47,7 @@ export async function POST(
   const isZeroRefund = Math.round(Number(refund.refundAmount) * 100) <= 0;
 
   let uploadedAsset: { url: string; publicId: string } | null = null;
+  let uploadedProofSha256: string | null = null;
   if (!isZeroRefund) {
     const rate = await enforceLimit(
       uploadRateLimit,
@@ -67,6 +70,7 @@ export async function POST(
     });
     if (!validation.ok) return NextResponse.json({ error: validation.error }, { status: 400 });
     const file = validation.file;
+    uploadedProofSha256 = sha256Buffer(file.buffer);
 
     try {
       uploadedAsset = await uploadRefundProof(file.buffer, file.mimeType);
@@ -83,6 +87,7 @@ export async function POST(
         status: 'PAID',
         paidProofUrl: uploadedAsset?.url ?? null,
         paidProofPublicId: uploadedAsset?.publicId ?? null,
+        paidProofSha256: uploadedProofSha256,
         paidAt: new Date(),
       },
     });
@@ -120,16 +125,57 @@ export async function POST(
     where: { id: refund.tenancy.tenantId },
     select: { email: true, name: true },
   });
-  if (tenantUser) {
-    after(async () => {
-      await sendDepositRefundPaidEmail(
-        tenantUser.email,
-        tenantUser.name ?? 'Tenant',
-        amountStr,
-        refund.tenancyId,
+  after(async () => {
+    const tasks: Promise<unknown>[] = [];
+    if (tenantUser) {
+      tasks.push(
+        sendDepositRefundPaidEmail(
+          tenantUser.email,
+          tenantUser.name ?? 'Tenant',
+          amountStr,
+          refund.tenancyId,
+        ),
       );
-    });
-  }
+    }
+    tasks.push(
+      (async () => {
+        const freshRefund = await prisma.depositRefund.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            tenancyId: true,
+            originalAmount: true,
+            refundAmount: true,
+            status: true,
+            paidAt: true,
+            paidProofSha256: true,
+            deductions: {
+              select: {
+                id: true,
+                reason: true,
+                amount: true,
+                status: true,
+                tenantDisputeNote: true,
+                photoIds: true,
+              },
+            },
+          },
+        });
+        if (!freshRefund) return;
+        const payloadHash = computeDepositSettlementHash(freshRefund);
+        await createAndBroadcastAnchor({
+          tenancyId: freshRefund.tenancyId,
+          recordType: 'DEPOSIT_SETTLEMENT',
+          entityId: freshRefund.id,
+          label: defaultAnchorLabel('DEPOSIT_SETTLEMENT'),
+          payloadHash,
+        });
+      })().catch((err: unknown) => {
+        console.error('[Blockchain] Deposit settlement anchor failed:', err);
+      }),
+    );
+    await Promise.allSettled(tasks);
+  });
 
   return NextResponse.json({
     message: isZeroRefund

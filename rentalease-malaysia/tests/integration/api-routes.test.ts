@@ -41,6 +41,12 @@ const {
     agreement: {
       findFirst: vi.fn(),
     },
+    blockchainAnchor: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn().mockResolvedValue([]),
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
     rentPayment: {
       findFirst: vi.fn(),
     },
@@ -54,10 +60,19 @@ vi.mock('@/lib/ratelimit', () => ({
   profileUpdateRateLimit: { kind: 'profile' },
   pdfDownloadRateLimit: { kind: 'pdf' },
   uploadRateLimit: { kind: 'upload' },
+  publicVerifyRateLimit: { kind: 'publicVerify' },
+  anchorRetryRateLimit: { kind: 'anchorRetry' },
   withDistributedLock: async (_k: string, _ttl: number, fn: () => unknown) => fn(),
 }));
 vi.mock('@/lib/blockchain', () => ({
   verifyAgreementOnSepolia: mockVerifyAgreementOnSepolia,
+  verifyTransactionOnSepolia: mockVerifyAgreementOnSepolia,
+  isSepoliaConfigured: () => false,
+  buildOnChainPayload: (hash: string) => ({
+    prefix: 'RentalEase:sha256:',
+    message: `RentalEase:sha256:${hash}`,
+  }),
+  anchorRecordToBlockchain: vi.fn(),
 }));
 vi.mock('@/lib/cloudinary', () => ({
   getAssetAccessUrl: mockGetAssetAccessUrl,

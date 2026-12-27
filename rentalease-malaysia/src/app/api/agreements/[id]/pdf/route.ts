@@ -87,6 +87,14 @@ export async function GET(
       ? agreement.tenancy.companyName
       : agreement.tenancy.tenant.name;
 
+  const baseUrl = (process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
+  const verifyParam = agreement.txHash
+    ? `tx=${encodeURIComponent(agreement.txHash)}`
+    : agreement.contentHash
+      ? `hash=${encodeURIComponent(agreement.contentHash)}`
+      : null;
+  const verifyUrl = verifyParam && baseUrl ? `${baseUrl}/verify?${verifyParam}` : null;
+
   try {
     const element = React.createElement(AgreementPDF, {
       rawContent: agreement.rawContent,
@@ -101,6 +109,7 @@ export async function GET(
       signedAt: agreement.signedAt,
       signedByIp: agreement.signedByIp,
       txHash: agreement.txHash,
+      verifyUrl,
       leasePartyType: agreement.tenancy.leasePartyType,
       companyName: agreement.tenancy.companyName,
       companyRegistrationNo: agreement.tenancy.companyRegistrationNo,

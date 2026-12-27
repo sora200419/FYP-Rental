@@ -65,6 +65,6 @@ export default withAuth(
 );
 
 export const config = {
-  // Cover dashboard routes + all API routes except NextAuth's /api/auth/* and /api/health
-  matcher: ['/dashboard/:path*', '/api/((?!auth/|health$).*)'],
+  // Cover dashboard routes + all API routes except NextAuth's /api/auth/*, /api/health, and /api/verify/public
+  matcher: ['/dashboard/:path*', '/api/((?!auth/|health$|verify/public$).*)'],
 };
