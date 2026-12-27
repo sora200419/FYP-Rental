@@ -31,6 +31,10 @@ export function duitNowQrFileHref(landlordId: string): string {
   return `/api/files/duitnow-qr/${encodeURIComponent(landlordId)}`;
 }
 
+export function stampCertificateFileHref(agreementId: string): string {
+  return `/api/files/stamp-certificates/${encodeURIComponent(agreementId)}`;
+}
+
 export function isPdfAssetUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   return /\.pdf(?:$|\?)/i.test(url);

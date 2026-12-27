@@ -126,6 +126,32 @@ async function findMatchingRecord(
         cachedBlockTimestamp: null,
       };
     }
+
+    const stampedAgreement = await prisma.agreement.findFirst({
+      where: { stampCertificateSha256: value },
+      orderBy: { stampedAt: 'desc' },
+      select: {
+        id: true,
+        stampCertificateSha256: true,
+        stampedAt: true,
+        createdAt: true,
+      },
+    });
+
+    if (stampedAgreement?.stampCertificateSha256) {
+      return {
+        recordType: 'STAMP_CERTIFICATE',
+        label: defaultAnchorLabel('STAMP_CERTIFICATE'),
+        referenceCode: formatAnchorReferenceCode(stampedAgreement.id),
+        payloadHash: stampedAgreement.stampCertificateSha256.toLowerCase(),
+        txHash: null,
+        anchorStatus: 'PENDING',
+        recordedAt: (stampedAgreement.stampedAt ?? stampedAgreement.createdAt).toISOString(),
+        anchorId: null,
+        cachedBlockNumber: null,
+        cachedBlockTimestamp: null,
+      };
+    }
   }
 
   return null;

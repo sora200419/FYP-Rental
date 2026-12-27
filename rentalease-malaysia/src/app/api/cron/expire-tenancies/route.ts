@@ -12,7 +12,12 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
-import { sendTenancyEndingSoonEmail } from '@/lib/email';
+import {
+  sendRentDueSoonEmail,
+  sendRentOverdueEmail,
+  sendStampDutyDeadlineEmail,
+  sendTenancyEndingSoonEmail,
+} from '@/lib/email';
 import { syncRoomAvailability } from '@/lib/roomAvailability';
 import {
   deleteUnstartedTenancy,
@@ -21,8 +26,14 @@ import {
 } from '@/lib/tenancyCancellation';
 import { INVITATION_EXPIRY_DAYS } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
-import { addCalendarDaysIso, malaysiaTodayIso } from '@/lib/malaysiaTime';
+import { addCalendarDaysIso, malaysiaTodayIso, utcDateOnly } from '@/lib/malaysiaTime';
 import { processPendingAnchorsForCron } from '@/lib/blockchainAnchors';
+import {
+  formatRentMonthLabel,
+  getRentOverdueDays,
+  shouldSendOverdueReminder,
+} from '@/lib/rentReminders';
+import { getStampingDeadlineInfo } from '@/lib/stampDuty';
 
 export const maxDuration = 60;
 
@@ -282,6 +293,320 @@ export async function GET(request: NextRequest) {
     console.error('[cron] Blockchain anchor catch-up failed:', error);
   }
 
+  // 5. Rent due in 3 days reminder (Malaysia calendar day).
+  let rentDueSoonNotified = 0;
+  const dueSoonTasks: Promise<unknown>[] = [];
+  try {
+    const dueSoonIso = addCalendarDaysIso(todayMyt, 3);
+    const dueSoonStart = new Date(`${dueSoonIso}T00:00:00.000Z`);
+    const dueSoonEnd = new Date(`${addCalendarDaysIso(dueSoonIso, 1)}T00:00:00.000Z`);
+
+    const upcomingPayments = await prisma.rentPayment.findMany({
+      where: {
+        status: 'PENDING',
+        dueDate: { gte: dueSoonStart, lt: dueSoonEnd },
+        tenancy: { status: 'ACTIVE' },
+      },
+      select: {
+        id: true,
+        amount: true,
+        dueDate: true,
+        tenancy: {
+          select: {
+            tenantId: true,
+            tenant: { select: { name: true, email: true } },
+            room: {
+              select: {
+                property: { select: { address: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const payment of upcomingPayments) {
+      const monthLabel = formatRentMonthLabel(payment.dueDate);
+      const title = `Rent due in 3 days (${monthLabel})`;
+      const link = '/dashboard/tenant/payments';
+      const existing = await prisma.notification.findFirst({
+        where: {
+          userId: payment.tenancy.tenantId,
+          type: 'RENT_DUE_SOON',
+          title,
+          link,
+        },
+        select: { id: true },
+      });
+      if (existing) continue;
+
+      const amountStr = Number(payment.amount).toFixed(2);
+      const address = payment.tenancy.room.property.address;
+      const dueDateIso = utcDateOnly(payment.dueDate);
+      rentDueSoonNotified += 1;
+
+      dueSoonTasks.push(
+        createNotification(
+          payment.tenancy.tenantId,
+          'RENT_DUE_SOON',
+          title,
+          `Your rent of RM ${amountStr} for ${address} is due on ${dueDateIso}. Upload your transfer slip once paid.`,
+          link,
+        ),
+        sendRentDueSoonEmail(
+          payment.tenancy.tenant.email,
+          payment.tenancy.tenant.name,
+          address,
+          monthLabel,
+          amountStr,
+          dueDateIso,
+        ),
+      );
+    }
+  } catch (error) {
+    console.error('[cron] Rent due-soon reminder failed:', error);
+  }
+
+  // 6. Overdue rent reminders on day 1, 7, and 14 after grace period.
+  let rentOverdueNotified = 0;
+  const overdueTasks: Promise<unknown>[] = [];
+  try {
+    const overdueCandidates = await prisma.rentPayment.findMany({
+      where: {
+        status: 'PENDING',
+        dueDate: { lt: expireCutoff },
+        tenancy: { status: 'ACTIVE' },
+      },
+      select: {
+        id: true,
+        amount: true,
+        dueDate: true,
+        tenancy: {
+          select: {
+            tenantId: true,
+            agreementPreferences: { select: { gracePeriodDays: true } },
+            tenant: { select: { name: true, email: true } },
+            room: {
+              select: {
+                property: {
+                  select: {
+                    address: true,
+                    landlord: { select: { id: true, name: true, email: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const payment of overdueCandidates) {
+      const graceDays = payment.tenancy.agreementPreferences?.gracePeriodDays ?? 0;
+      const overdueDays = getRentOverdueDays(payment.dueDate, graceDays, now);
+      if (!shouldSendOverdueReminder(overdueDays)) continue;
+
+      const monthLabel = formatRentMonthLabel(payment.dueDate);
+      const amountStr = Number(payment.amount).toFixed(2);
+      const address = payment.tenancy.room.property.address;
+      const landlord = payment.tenancy.room.property.landlord;
+      const tenantTitle = `Rent overdue by ${overdueDays} day(s) (${monthLabel})`;
+      const landlordTitle = `Tenant rent overdue by ${overdueDays} day(s) (${monthLabel})`;
+      const tenantLink = '/dashboard/tenant/payments';
+      const landlordLink = '/dashboard/landlord/payments';
+
+      const [existingTenant, existingLandlord] = await Promise.all([
+        prisma.notification.findFirst({
+          where: {
+            userId: payment.tenancy.tenantId,
+            type: 'RENT_OVERDUE',
+            title: tenantTitle,
+            link: tenantLink,
+          },
+          select: { id: true },
+        }),
+        prisma.notification.findFirst({
+          where: {
+            userId: landlord.id,
+            type: 'RENT_OVERDUE',
+            title: landlordTitle,
+            link: landlordLink,
+          },
+          select: { id: true },
+        }),
+      ]);
+
+      let sentAny = false;
+      if (!existingTenant) {
+        sentAny = true;
+        overdueTasks.push(
+          createNotification(
+            payment.tenancy.tenantId,
+            'RENT_OVERDUE',
+            tenantTitle,
+            `Your rent of RM ${amountStr} for ${address} is ${overdueDays} day(s) overdue. Please upload your payment proof soon.`,
+            tenantLink,
+          ),
+          sendRentOverdueEmail(
+            payment.tenancy.tenant.email,
+            payment.tenancy.tenant.name,
+            address,
+            monthLabel,
+            amountStr,
+            overdueDays,
+            'TENANT',
+          ),
+        );
+      }
+      if (!existingLandlord) {
+        sentAny = true;
+        overdueTasks.push(
+          createNotification(
+            landlord.id,
+            'RENT_OVERDUE',
+            landlordTitle,
+            `Rent of RM ${amountStr} for ${address} (${payment.tenancy.tenant.name}) is ${overdueDays} day(s) overdue.`,
+            landlordLink,
+          ),
+          sendRentOverdueEmail(
+            landlord.email,
+            landlord.name,
+            address,
+            monthLabel,
+            amountStr,
+            overdueDays,
+            'LANDLORD',
+          ),
+        );
+      }
+      if (sentAny) rentOverdueNotified += 1;
+    }
+  } catch (error) {
+    console.error('[cron] Rent overdue reminder failed:', error);
+  }
+
+  // 7. LHDN 30-day stamping deadline reminders (7 days left and 1 day overdue).
+  let stampDeadlineNotified = 0;
+  const stampTasks: Promise<unknown>[] = [];
+  try {
+    const unstamped = await prisma.agreement.findMany({
+      where: {
+        status: 'SIGNED',
+        signedAt: { not: null },
+        stampedAt: null,
+        tenancy: { status: 'ACTIVE' },
+      },
+      select: {
+        id: true,
+        tenancyId: true,
+        signedAt: true,
+        tenancy: {
+          select: {
+            tenantId: true,
+            tenant: { select: { name: true, email: true } },
+            room: {
+              select: {
+                property: {
+                  select: {
+                    address: true,
+                    landlord: { select: { id: true, name: true, email: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const ag of unstamped) {
+      if (!ag.signedAt) continue;
+      const deadlineInfo = getStampingDeadlineInfo(ag.signedAt, now);
+      if (deadlineInfo.daysRemaining !== 7 && deadlineInfo.daysRemaining !== -1) continue;
+
+      const address = ag.tenancy.room.property.address;
+      const landlord = ag.tenancy.room.property.landlord;
+      const landlordLink = `/dashboard/landlord/tenancies/${ag.tenancyId}`;
+      const tenantLink = tenantTenancyHref(ag.tenancyId);
+      const title =
+        deadlineInfo.daysRemaining < 0
+          ? 'LHDN stamp duty deadline passed'
+          : 'LHDN stamp duty due in 7 days';
+      const body =
+        deadlineInfo.daysRemaining < 0
+          ? `The 30-day stamping deadline (${deadlineInfo.deadlineIso}) for ${address} has passed. Upload your e-Duti Setem certificate promptly.`
+          : `Stamping for ${address} is due on ${deadlineInfo.deadlineIso} via LHDN MyTax (e-Duti Setem).`;
+
+      const [existingLandlord, existingTenant] = await Promise.all([
+        prisma.notification.findFirst({
+          where: {
+            userId: landlord.id,
+            type: 'STAMP_DUTY_DEADLINE',
+            title,
+            link: landlordLink,
+          },
+          select: { id: true },
+        }),
+        prisma.notification.findFirst({
+          where: {
+            userId: ag.tenancy.tenantId,
+            type: 'STAMP_DUTY_DEADLINE',
+            title,
+            link: tenantLink,
+          },
+          select: { id: true },
+        }),
+      ]);
+
+      let sentAny = false;
+      if (!existingLandlord) {
+        sentAny = true;
+        stampTasks.push(
+          createNotification(
+            landlord.id,
+            'STAMP_DUTY_DEADLINE',
+            title,
+            body,
+            landlordLink,
+          ),
+          sendStampDutyDeadlineEmail(
+            landlord.email,
+            landlord.name,
+            address,
+            deadlineInfo.deadlineIso,
+            deadlineInfo.daysRemaining,
+            landlordLink,
+          ),
+        );
+      }
+      if (!existingTenant) {
+        sentAny = true;
+        stampTasks.push(
+          createNotification(
+            ag.tenancy.tenantId,
+            'STAMP_DUTY_DEADLINE',
+            title,
+            body,
+            tenantLink,
+          ),
+          sendStampDutyDeadlineEmail(
+            ag.tenancy.tenant.email,
+            ag.tenancy.tenant.name,
+            address,
+            deadlineInfo.deadlineIso,
+            deadlineInfo.daysRemaining,
+            tenantLink,
+          ),
+        );
+      }
+      if (sentAny) stampDeadlineNotified += 1;
+    }
+  } catch (error) {
+    console.error('[cron] Stamp duty deadline reminder failed:', error);
+  }
+
+  await Promise.allSettled([...dueSoonTasks, ...overdueTasks, ...stampTasks]);
+
   return NextResponse.json({
     expired: expiredCount,
     expiredInvitations,
@@ -289,5 +614,8 @@ export async function GET(request: NextRequest) {
     notified7Days: notifiedCounts[7] ?? 0,
     anchorsRetried,
     anchorsConfirmed,
+    rentDueSoonNotified,
+    rentOverdueNotified,
+    stampDeadlineNotified,
   });
 }

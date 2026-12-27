@@ -28,9 +28,11 @@ import {
   duitNowQrFileHref,
   isPdfAssetUrl,
   refundProofFileHref,
+  stampCertificateFileHref,
 } from '@/lib/privateFiles';
 import { tenantMessagesHref } from '@/lib/tenantLinks';
 import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
 import { t, toLanguage, type MessageKey } from '@/lib/i18n';
 
@@ -790,6 +792,29 @@ export default async function TenantTenancyPage({
             />
           );
         })()}
+
+        {tenancy.agreement?.signedAt && (
+          <LhdnStampCertificateCard
+            agreementId={tenancy.agreement.id}
+            signedAtIso={tenancy.agreement.signedAt.toISOString()}
+            monthlyRent={Number(tenancy.monthlyRent)}
+            durationMonths={calculateDurationMonths(tenancy.startDate, tenancy.endDate)}
+            canRemove={tenancy.agreement.stampUploadedById === session.user.id}
+            initialCertificateUrl={
+              tenancy.agreement.stampCertificateUrl
+                ? stampCertificateFileHref(tenancy.agreement.id)
+                : null
+            }
+            initialSha256={tenancy.agreement.stampCertificateSha256}
+            initialReference={tenancy.agreement.stampCertificateReference}
+            initialDutyPaidAmount={
+              tenancy.agreement.stampDutyPaidAmount !== null
+                ? Number(tenancy.agreement.stampDutyPaidAmount)
+                : null
+            }
+            initialStampedAtIso={tenancy.agreement.stampedAt?.toISOString() ?? null}
+          />
+        )}
       </div>
     </div>
   );

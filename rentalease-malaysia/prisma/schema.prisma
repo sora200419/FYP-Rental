@@ -336,6 +336,15 @@ model Agreement {
   // Null until the blockchain transaction is successfully broadcast.
   txHash String?
 
+  // LHDN e-Duti Setem compliance certificate (stored as authenticated private asset)
+  stampCertificateUrl       String?
+  stampCertificatePublicId  String?
+  stampCertificateSha256    String?
+  stampCertificateReference String?
+  stampDutyPaidAmount       Decimal?  @db.Decimal(10, 2)
+  stampedAt                 DateTime?
+  stampUploadedById         String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -348,6 +357,7 @@ model Agreement {
   signatureProofs AgreementSignatureProof[]
 
   @@index([status])
+  @@index([status, stampedAt])
 }
 
 enum AgreementStatus {
@@ -616,6 +626,9 @@ enum NotificationType {
   PROPERTY_VERIFICATION_REVOKED
   ACCOUNT_SUSPENDED
   ACCOUNT_REACTIVATED
+  RENT_DUE_SOON
+  RENT_OVERDUE
+  STAMP_DUTY_DEADLINE
 }
 
 // ─── AGREEMENT PREFERENCES (WIZARD) ──────────────────────────────────────────
@@ -929,6 +942,7 @@ enum AnchorRecordType {
   SIGNATURE_PROOF
   CONDITION_REPORT
   DEPOSIT_SETTLEMENT
+  STAMP_CERTIFICATE
 }
 
 enum AnchorStatus {

@@ -21,6 +21,7 @@ export default function LoginForm() {
   const searchParams = useSearchParams();
   const justRegistered = searchParams.get('registered') === 'true';
   const justReset = searchParams.get('reset') === 'true';
+  const justChangedPassword = searchParams.get('passwordChanged') === 'true';
 
   const [serverError, setServerError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -74,6 +75,15 @@ export default function LoginForm() {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
           </svg>
           Password reset successfully. Please sign in with your new password.
+        </div>
+      )}
+
+      {justChangedPassword && (
+        <div className="mb-6 flex items-start gap-3 rounded-lg border border-[rgba(74,222,128,0.25)] bg-[rgba(74,222,128,0.08)] px-4 py-3 text-sm text-[#4ade80]">
+          <svg className="mt-0.5 h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+          </svg>
+          Password updated successfully. Please sign in with your new password.
         </div>
       )}
 

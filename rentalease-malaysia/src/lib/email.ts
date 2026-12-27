@@ -330,3 +330,78 @@ export async function sendTenancyEndingSoonEmail(
     ),
   );
 }
+
+export async function sendRentDueSoonEmail(
+  to: string,
+  tenantName: string,
+  propertyAddress: string,
+  monthLabel: string,
+  amount: string,
+  dueDateIso: string,
+) {
+  await send(
+    to,
+    `Reminder: ${monthLabel} rent due in 3 days`,
+    base(
+      'Rent Due Soon',
+      p(`Hi ${h(tenantName)}, your rent of <strong>RM ${h(amount)}</strong> for <strong>${h(propertyAddress)}</strong> (${h(monthLabel)}) is due on <strong>${h(dueDateIso)}</strong>.`) +
+      p('Please upload your DuitNow or bank transfer slip on your payments page once paid.'),
+      { label: 'View Payments', url: `${appBaseUrl()}/dashboard/tenant/payments` },
+    ),
+  );
+}
+
+export async function sendRentOverdueEmail(
+  to: string,
+  recipientName: string,
+  propertyAddress: string,
+  monthLabel: string,
+  amount: string,
+  overdueDays: number,
+  role: 'LANDLORD' | 'TENANT',
+) {
+  const path =
+    role === 'LANDLORD'
+      ? '/dashboard/landlord/payments'
+      : '/dashboard/tenant/payments';
+  const bodyText =
+    role === 'LANDLORD'
+      ? `Rent of <strong>RM ${h(amount)}</strong> for <strong>${h(propertyAddress)}</strong> (${h(monthLabel)}) is now <strong>${overdueDays} day(s) overdue</strong> (past grace period).`
+      : `Your rent payment of <strong>RM ${h(amount)}</strong> for <strong>${h(propertyAddress)}</strong> (${h(monthLabel)}) is now <strong>${overdueDays} day(s) overdue</strong>. Please upload your payment proof as soon as possible.`;
+  await send(
+    to,
+    `Overdue rent notice (${monthLabel} — ${overdueDays} day(s))`,
+    base(
+      'Overdue Rent Reminder',
+      p(`Hi ${h(recipientName)},`) + p(bodyText),
+      { label: 'Open Payments', url: `${appBaseUrl()}${path}` },
+    ),
+  );
+}
+
+export async function sendStampDutyDeadlineEmail(
+  to: string,
+  recipientName: string,
+  propertyAddress: string,
+  deadlineIso: string,
+  daysRemaining: number,
+  linkPath: string,
+) {
+  const subject =
+    daysRemaining < 0
+      ? 'Action needed: LHDN stamp duty deadline has passed'
+      : `Reminder: LHDN stamp duty due in ${daysRemaining} days`;
+  const detail =
+    daysRemaining < 0
+      ? `The 30-day statutory stamping deadline (<strong>${h(deadlineIso)}</strong>) under Stamp Act 1949 s.47 for <strong>${h(propertyAddress)}</strong> has passed. Late penalties under s.47A may apply. Please complete stamping via LHDN MyTax (e-Duti Setem) and upload your certificate.`
+      : `Your tenancy agreement for <strong>${h(propertyAddress)}</strong> must be stamped within 30 days of execution (deadline: <strong>${h(deadlineIso)}</strong>, ${daysRemaining} days left) via LHDN MyTax (e-Duti Setem) to avoid s.47A late penalties.`;
+  await send(
+    to,
+    subject,
+    base(
+      'LHDN Stamp Duty Reminder',
+      p(`Hi ${h(recipientName)},`) + p(detail),
+      { label: 'View Agreement & Upload Certificate', url: `${appBaseUrl()}${linkPath}` },
+    ),
+  );
+}

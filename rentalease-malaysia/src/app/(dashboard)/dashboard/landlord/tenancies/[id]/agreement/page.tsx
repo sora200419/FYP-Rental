@@ -7,7 +7,9 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import AgreementViewer from '@/components/ui/AgreementViewer';
 import StampDutyCalculator from '@/components/ui/StampDutyCalculator';
+import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { calculateDurationMonths } from '@/lib/stampDuty';
+import { stampCertificateFileHref } from '@/lib/privateFiles';
 
 export default async function AgreementPage({
   params,
@@ -163,6 +165,31 @@ export default async function AgreementPage({
           compact
         />
       </div>
+
+      {tenancy.agreement.signedAt && (
+        <div className="mt-6">
+          <LhdnStampCertificateCard
+            agreementId={tenancy.agreement.id}
+            signedAtIso={tenancy.agreement.signedAt.toISOString()}
+            monthlyRent={Number(tenancy.monthlyRent)}
+            durationMonths={calculateDurationMonths(tenancy.startDate, tenancy.endDate)}
+            canRemove
+            initialCertificateUrl={
+              tenancy.agreement.stampCertificateUrl
+                ? stampCertificateFileHref(tenancy.agreement.id)
+                : null
+            }
+            initialSha256={tenancy.agreement.stampCertificateSha256}
+            initialReference={tenancy.agreement.stampCertificateReference}
+            initialDutyPaidAmount={
+              tenancy.agreement.stampDutyPaidAmount !== null
+                ? Number(tenancy.agreement.stampDutyPaidAmount)
+                : null
+            }
+            initialStampedAtIso={tenancy.agreement.stampedAt?.toISOString() ?? null}
+          />
+        </div>
+      )}
     </div>
   );
 }

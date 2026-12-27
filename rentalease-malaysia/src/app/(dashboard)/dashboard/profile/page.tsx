@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import ProfileForm from '@/components/ui/ProfileForm';
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher';
 import LandlordPaymentDetailsForm from '@/components/ui/LandlordPaymentDetailsForm';
+import ChangePasswordForm from '@/components/ui/ChangePasswordForm';
 import { duitNowQrFileHref } from '@/lib/privateFiles';
 import { localeFor, t, tc, toLanguage } from '@/lib/i18n';
 
@@ -146,7 +147,7 @@ export default async function ProfilePage() {
 
       {/* Landlord payout bank details & DuitNow QR */}
       {user.role === 'LANDLORD' && (
-        <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
+        <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6 mb-6">
           <LandlordPaymentDetailsForm
             initialBankName={user.bankName}
             initialBankAccountNo={user.bankAccountNo}
@@ -155,6 +156,11 @@ export default async function ProfilePage() {
           />
         </div>
       )}
+
+      {/* Security — in-app password change */}
+      <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
+        <ChangePasswordForm />
+      </div>
 
     </div>
   );

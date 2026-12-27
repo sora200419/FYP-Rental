@@ -182,6 +182,21 @@ export async function uploadDuitNowQr(
   return { url: result.secure_url, publicId: result.public_id };
 }
 
+// LHDN e-Duti Setem certificate (PDF or image) — stored as authenticated private asset
+// and served only through /api/files/stamp-certificates/[agreementId].
+export async function uploadStampCertificate(
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> {
+  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
+    folder: 'rentalease/stamp-certificates',
+    public_id: newPublicId(),
+    type: PRIVATE_TYPE,
+    resource_type: 'image',
+  });
+  return { url: result.secure_url, publicId: result.public_id };
+}
+
 /** True when a stored Cloudinary URL points at an authenticated (private) asset. */
 export function isPrivateAssetUrl(url: string): boolean {
   return url.includes(`/${PRIVATE_TYPE}/`);

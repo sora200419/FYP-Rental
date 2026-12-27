@@ -170,6 +170,14 @@ export const anchorRetryRateLimit = new Ratelimit({
   analytics: true,
 });
 
+// In-app password change: 5 attempts per user per 15 minutes.
+export const passwordChangeRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(5, '15 m'),
+  prefix: 'rl:profile:change-password',
+  analytics: true,
+});
+
 /**
  * Helper: try to enforce a rate limit and return whether the request should
  * proceed. Swallows Redis outages (logs them) and returns true so we don't

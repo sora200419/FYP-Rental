@@ -12,11 +12,12 @@ export type BlockchainRecordType =
   | 'AGREEMENT_TEXT'
   | 'SIGNATURE_PROOF'
   | 'CONDITION_REPORT'
-  | 'DEPOSIT_SETTLEMENT';
+  | 'DEPOSIT_SETTLEMENT'
+  | 'STAMP_CERTIFICATE';
 
 const LEGACY_PAYLOAD_RE = /^RentalEase:sha256:([a-f0-9]{64})$/i;
 const V1_PAYLOAD_RE =
-  /^RentalEase:v1:(AGREEMENT_TEXT|SIGNATURE_PROOF|CONDITION_REPORT|DEPOSIT_SETTLEMENT):sha256:([a-f0-9]{64})$/i;
+  /^RentalEase:v1:(AGREEMENT_TEXT|SIGNATURE_PROOF|CONDITION_REPORT|DEPOSIT_SETTLEMENT|STAMP_CERTIFICATE):sha256:([a-f0-9]{64})$/i;
 
 function createSepoliaProvider(rpcUrl: string) {
   return new ethers.JsonRpcProvider(rpcUrl, SEPOLIA_NETWORK, {

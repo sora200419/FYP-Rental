@@ -3,7 +3,17 @@ import './globals.css';
 import AuthSessionProvider from '@/components/providers/SessionProvider';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 
+function resolveMetadataBase(): URL {
+  const raw = process.env.NEXTAUTH_URL?.trim() || 'https://fyp-rental.vercel.app';
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL('https://fyp-rental.vercel.app');
+  }
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: {
     default: 'RentalEase Malaysia — Digital Tenancy Agreements & Property Management',
     template: '%s | RentalEase Malaysia',
@@ -16,6 +26,12 @@ export const metadata: Metadata = {
       'Digital tenancy agreements, LHDN stamp duty calculator, DuitNow rent receipts, and tamper-evident condition reports for Malaysian landlords and tenants.',
     locale: 'en_MY',
     type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'RentalEase Malaysia',
+    description:
+      'AI-assisted tenancy agreements, LHDN e-Duti Setem tracking, private DuitNow receipts, and on-chain verification for Malaysia.',
   },
 };
 

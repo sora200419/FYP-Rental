@@ -89,6 +89,9 @@ vi.mock('@/lib/notifications', () => ({ createNotification: vi.fn() }));
 vi.mock('@/lib/email', () => ({
   sendInvitationEmail: vi.fn(),
   sendTenancyEndingSoonEmail: vi.fn(),
+  sendRentDueSoonEmail: vi.fn(),
+  sendRentOverdueEmail: vi.fn(),
+  sendStampDutyDeadlineEmail: vi.fn(),
 }));
 
 import { GET as healthGet } from '@/app/api/health/route';

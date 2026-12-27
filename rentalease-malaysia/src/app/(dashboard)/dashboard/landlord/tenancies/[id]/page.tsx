@@ -21,9 +21,11 @@ import {
 } from '@/lib/tenancyLifecycle';
 import { canReviewConditionReport } from '@/lib/conditionReportWorkflow';
 import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
-import { depositProofFileHref, isPdfAssetUrl } from '@/lib/privateFiles';
+import { depositProofFileHref, isPdfAssetUrl, stampCertificateFileHref } from '@/lib/privateFiles';
 import CancelTenancyButton from '@/components/ui/CancelTenancyButton';
 import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
+import { calculateDurationMonths } from '@/lib/stampDuty';
 import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
 import { toLanguage } from '@/lib/i18n';
 
@@ -98,6 +100,9 @@ export default async function TenancyDetailPage({
           id: true, status: true, plainLanguageSummary: true,
           redFlags: true, negotiationNotes: true, negotiationRound: true,
           contentHash: true, txHash: true, signedAt: true,
+          stampCertificateUrl: true, stampCertificateSha256: true,
+          stampCertificateReference: true, stampDutyPaidAmount: true,
+          stampedAt: true, stampUploadedById: true,
           createdAt: true, updatedAt: true,
           signatureProofs: {
             orderBy: { createdAt: 'desc' },
@@ -904,6 +909,29 @@ export default async function TenancyDetailPage({
             />
           );
         })()}
+
+        {tenancy.agreement?.signedAt && (
+          <LhdnStampCertificateCard
+            agreementId={tenancy.agreement.id}
+            signedAtIso={tenancy.agreement.signedAt.toISOString()}
+            monthlyRent={Number(tenancy.monthlyRent)}
+            durationMonths={calculateDurationMonths(tenancy.startDate, tenancy.endDate)}
+            canRemove
+            initialCertificateUrl={
+              tenancy.agreement.stampCertificateUrl
+                ? stampCertificateFileHref(tenancy.agreement.id)
+                : null
+            }
+            initialSha256={tenancy.agreement.stampCertificateSha256}
+            initialReference={tenancy.agreement.stampCertificateReference}
+            initialDutyPaidAmount={
+              tenancy.agreement.stampDutyPaidAmount !== null
+                ? Number(tenancy.agreement.stampDutyPaidAmount)
+                : null
+            }
+            initialStampedAtIso={tenancy.agreement.stampedAt?.toISOString() ?? null}
+          />
+        )}
       </div>
     </div>
   );

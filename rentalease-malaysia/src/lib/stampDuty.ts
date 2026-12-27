@@ -138,3 +138,50 @@ export function calculateLateStampingPenalty(
   }
   return Math.max(100, Math.round(duty * 0.2 * 100) / 100);
 }
+
+export interface StampingDeadlineInfo {
+  signedDateIso: string;
+  deadlineIso: string;
+  daysRemaining: number;
+  daysLate: number;
+  isOverdue: boolean;
+  penaltyBand: 'NONE' | '1_TO_90_DAYS' | 'OVER_90_DAYS';
+}
+
+function isoToUtcDayNumber(iso: string): number {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+}
+
+/**
+ * Computes the 30-day LHDN stamping deadline (Stamp Act 1949 s.47) in Malaysia time.
+ */
+export function getStampingDeadlineInfo(
+  signedAt: Date | string,
+  now: Date = new Date(),
+): StampingDeadlineInfo {
+  const [sy, sm, sd] = toMalaysiaYmd(signedAt);
+  const signedDateIso = `${String(sy).padStart(4, '0')}-${String(sm).padStart(2, '0')}-${String(sd).padStart(2, '0')}`;
+  const signedDay = isoToUtcDayNumber(signedDateIso);
+  const deadlineDay = signedDay + 30;
+  const deadlineIso = new Date(deadlineDay * 86_400_000).toISOString().slice(0, 10);
+
+  const [ny, nm, nd] = toMalaysiaYmd(now);
+  const todayIso = `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}-${String(nd).padStart(2, '0')}`;
+  const todayDay = isoToUtcDayNumber(todayIso);
+
+  const daysRemaining = deadlineDay - todayDay;
+  const daysLate = daysRemaining < 0 ? Math.abs(daysRemaining) : 0;
+  const isOverdue = daysLate > 0;
+  const penaltyBand: StampingDeadlineInfo['penaltyBand'] =
+    daysLate === 0 ? 'NONE' : daysLate <= 90 ? '1_TO_90_DAYS' : 'OVER_90_DAYS';
+
+  return {
+    signedDateIso,
+    deadlineIso,
+    daysRemaining,
+    daysLate,
+    isOverdue,
+    penaltyBand,
+  };
+}

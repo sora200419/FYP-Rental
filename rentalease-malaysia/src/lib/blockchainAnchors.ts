@@ -49,6 +49,8 @@ export function defaultAnchorLabel(
       return 'Inspection Condition Report Snapshot';
     case 'DEPOSIT_SETTLEMENT':
       return 'Deposit Settlement Snapshot';
+    case 'STAMP_CERTIFICATE':
+      return 'LHDN Stamp Duty Certificate (e-Duti Setem)';
     default:
       return 'Tenancy Evidence Record';
   }
@@ -317,6 +319,14 @@ export async function recomputeAnchorIntegrity(anchor: {
     });
     if (refund) {
       recomputedHash = computeDepositSettlementHash(refund);
+    }
+  } else if (anchor.recordType === 'STAMP_CERTIFICATE') {
+    const agreement = await prisma.agreement.findUnique({
+      where: { id: anchor.entityId },
+      select: { stampCertificateSha256: true },
+    });
+    if (agreement?.stampCertificateSha256) {
+      recomputedHash = agreement.stampCertificateSha256.toLowerCase();
     }
   }
 
