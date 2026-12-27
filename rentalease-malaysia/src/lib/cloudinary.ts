@@ -217,6 +217,36 @@ export async function uploadStampCertificate(
   return { url: result.secure_url, publicId: result.public_id };
 }
 
+// Maintenance & repair ticket photos — authenticated private assets served
+// via /api/files/maintenance-photos/[photoId].
+export async function uploadMaintenancePhoto(
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> {
+  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
+    folder: 'rentalease/maintenance',
+    public_id: newPublicId(),
+    type: PRIVATE_TYPE,
+    resource_type: 'image',
+  });
+  return { url: result.secure_url, publicId: result.public_id };
+}
+
+// Private tenancy message attachment (image or PDF) — authenticated private
+// asset served via /api/files/message-attachments/[messageId].
+export async function uploadMessageAttachment(
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> {
+  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
+    folder: 'rentalease/messages',
+    public_id: newPublicId(),
+    type: PRIVATE_TYPE,
+    resource_type: 'image',
+  });
+  return { url: result.secure_url, publicId: result.public_id };
+}
+
 /** True when a stored Cloudinary URL points at an authenticated (private) asset. */
 export function isPrivateAssetUrl(url: string): boolean {
   return url.includes(`/${PRIVATE_TYPE}/`);

@@ -3,11 +3,20 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { safeParseJson } from '@/lib/safeJson';
 
+interface MessageAttachment {
+  url: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  isPdf: boolean;
+}
+
 interface Message {
   id: string;
   content: string;
   createdAt: string;
   read: boolean;
+  attachment?: MessageAttachment | null;
   sender: {
     id: string;
     name: string;
@@ -42,6 +51,12 @@ function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
   });
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function MessageThread({
   tenancyId,
   currentUserId,
@@ -54,12 +69,13 @@ export default function MessageThread({
   const [nextBefore, setNextBefore] = useState<string | null>(null);
   const [isLoadingEarlier, setIsLoadingEarlier] = useState(false);
   const [newMessage, setNewMessage] = useState('');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Ref to the bottom of the message list — used for auto-scrolling
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const markingReadRef = useRef(false);
   const hasLoadedRef = useRef(false);
@@ -125,7 +141,6 @@ export default function MessageThread({
           setMessages(incoming);
           hasLoadedRef.current = true;
         } else {
-          // Merge latest page while preserving any earlier history the user loaded
           setMessages((prev) => mergeMessages(prev, incoming));
         }
         void markReadIfNeeded(incoming);
@@ -194,7 +209,6 @@ export default function MessageThread({
     };
   }, [fetchMessages]);
 
-  // Auto-scroll to the bottom when a new newest message arrives.
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
   useEffect(() => {
     if (lastMessageId) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -202,17 +216,29 @@ export default function MessageThread({
 
   const handleSend = async () => {
     const content = newMessage.trim();
-    if (!content || isSending) return;
+    if ((!content && !selectedFile) || isSending) return;
 
     setIsSending(true);
     setError(null);
 
     try {
-      const response = await fetch('/api/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenancyId, content }),
-      });
+      let response: Response;
+      if (selectedFile) {
+        const fd = new FormData();
+        fd.append('tenancyId', tenancyId);
+        if (content) fd.append('content', content);
+        fd.append('file', selectedFile);
+        response = await fetch('/api/messages', {
+          method: 'POST',
+          body: fd,
+        });
+      } else {
+        response = await fetch('/api/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tenancyId, content }),
+        });
+      }
 
       const result = await safeParseJson<{ message?: Message; error?: string }>(response);
 
@@ -222,6 +248,8 @@ export default function MessageThread({
       }
 
       setNewMessage('');
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
       if (result?.message) {
         setMessages((prev) => mergeMessages(prev, [result.message!]));
         hasLoadedRef.current = true;
@@ -235,7 +263,6 @@ export default function MessageThread({
     }
   };
 
-  // Allow sending with Enter key (Shift+Enter inserts a newline)
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -249,6 +276,7 @@ export default function MessageThread({
       month: 'short',
       hour: '2-digit',
       minute: '2-digit',
+      timeZone: 'Asia/Kuala_Lumpur',
     });
 
   return (
@@ -259,7 +287,7 @@ export default function MessageThread({
         <p className="mt-0.5 truncate text-xs text-white/40">{contextLabel ?? 'Messages are scoped to this tenancy'}</p>
       </div>
 
-      {/* Message list — scrollable middle section */}
+      {/* Message list */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
         {isLoading && (
           <div className="flex justify-center py-8">
@@ -320,25 +348,60 @@ export default function MessageThread({
               <div
                 className={`max-w-[75%] ${isOwn ? 'items-end' : 'items-start'} flex flex-col gap-1`}
               >
-                {/* Sender name — shown for received messages */}
                 {!isOwn && (
                   <p className="text-xs text-white/40 px-1">
                     {msg.sender.name}
                   </p>
                 )}
 
-                {/* Bubble */}
                 <div
-                  className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                  className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words space-y-2 ${
                     isOwn
                       ? 'bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740] rounded-br-sm'
                       : 'bg-[#1C2740] border border-[rgba(196,154,60,0.15)] text-white rounded-bl-sm shadow-sm'
                   }`}
                 >
-                  {msg.content}
+                  {msg.attachment && (
+                    <div>
+                      {msg.attachment.isPdf ? (
+                        <a
+                          href={msg.attachment.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-85 ${
+                            isOwn
+                              ? 'border-[#1C2740]/20 bg-[#1C2740]/10 text-[#1C2740]'
+                              : 'border-[rgba(196,154,60,0.3)] bg-white/5 text-[#E8B84B]'
+                          }`}
+                        >
+                          <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                          </svg>
+                          <span className="max-w-[180px] truncate">{msg.attachment.name}</span>
+                          {msg.attachment.size > 0 && (
+                            <span className="opacity-70">({formatFileSize(msg.attachment.size)})</span>
+                          )}
+                        </a>
+                      ) : (
+                        <a
+                          href={msg.attachment.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block overflow-hidden rounded-lg border border-black/15"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={msg.attachment.url}
+                            alt={msg.attachment.name}
+                            className="max-h-56 max-w-full rounded-lg object-cover"
+                          />
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {msg.content && <p>{msg.content}</p>}
                 </div>
 
-                {/* Timestamp */}
                 <p className="text-xs text-white/40 px-1">
                   {formatTime(msg.createdAt)}
                 </p>
@@ -347,14 +410,58 @@ export default function MessageThread({
           );
         })}
 
-        {/* Invisible div at the bottom — we scroll to this */}
         <div ref={bottomRef} />
       </div>
 
       {/* Message input area */}
       <div className="border-t border-[rgba(196,154,60,0.1)] bg-[#1C2740] px-4 py-3">
         {error && <p className="mb-2 text-xs text-[#f87171]">{error}</p>}
+        {selectedFile && (
+          <div className="mb-2 flex items-center gap-2 rounded-lg border border-[rgba(196,154,60,0.25)] bg-[rgba(196,154,60,0.08)] px-3 py-1.5 text-xs text-[#E8B84B]">
+            <span className="truncate max-w-[260px] font-medium">{selectedFile.name}</span>
+            <span className="text-white/50">({formatFileSize(selectedFile.size)})</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedFile(null);
+                if (fileInputRef.current) fileInputRef.current.value = '';
+              }}
+              className="ml-auto text-white/60 hover:text-white"
+              aria-label="Remove attachment"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <div className="flex items-end gap-2 rounded-xl border border-[rgba(196,154,60,0.15)] bg-white/[0.03] p-2 focus-within:ring-2 focus-within:ring-[rgba(196,154,60,0.5)]">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,application/pdf"
+            className="sr-only"
+            onChange={(e) => {
+              const file = e.target.files?.[0] ?? null;
+              if (file && file.size > 10 * 1024 * 1024) {
+                setError('Attachment must be 10 MB or smaller.');
+                e.target.value = '';
+                return;
+              }
+              setError(null);
+              setSelectedFile(file);
+            }}
+          />
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach image or PDF (max 10 MB)"
+            aria-label="Attach image or PDF"
+            className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-2.5 text-white/65 hover:bg-white/10 hover:text-[#E8B84B] disabled:opacity-40 transition-colors"
+          >
+            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+            </svg>
+          </button>
           <textarea
             value={newMessage}
             onChange={(e) => setNewMessage(e.target.value)}
@@ -368,7 +475,7 @@ export default function MessageThread({
           <button
             type="button"
             onClick={() => void handleSend()}
-            disabled={isSending || !newMessage.trim()}
+            disabled={isSending || (!newMessage.trim() && !selectedFile)}
             className="shrink-0 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] transition-colors hover:opacity-90 disabled:opacity-40"
           >
             {isSending ? 'Sending…' : 'Send'}

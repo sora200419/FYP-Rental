@@ -72,6 +72,10 @@ model User {
   passwordResetTokens     PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
 
+  reportedMaintenanceTickets MaintenanceTicket[]  @relation("MaintenanceReporter")
+  uploadedMaintenancePhotos  MaintenancePhoto[]   @relation("MaintenancePhotoUploader")
+  maintenanceComments        MaintenanceComment[] @relation("MaintenanceCommentAuthor")
+
   @@index([role, deletedAt])
   @@index([deletedAt, isSuspended, createdAt])
 }
@@ -247,6 +251,7 @@ model Tenancy {
   coTenants            CoTenant[]
   corporateOccupants   CorporateOccupant[]
   blockchainAnchors    BlockchainAnchor[]
+  maintenanceTickets   MaintenanceTicket[]
 
   @@index([tenantId])
   @@index([roomId])
@@ -413,9 +418,12 @@ model RentPayment {
   paidDate        DateTime?
   amount          Decimal       @db.Decimal(10, 2)
   status          PaymentStatus @default(PENDING)
-  notes           String?
-  rejectionReason String?       @db.Text
-  createdAt       DateTime      @default(now())
+  notes             String?
+  rejectionReason   String?       @db.Text
+  lateFeeWaivedAt   DateTime?
+  lateFeeWaivedById String?
+  lateFeeWaiveNote  String?
+  createdAt         DateTime      @default(now())
 
   tenancyId String
   tenancy   Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
@@ -562,6 +570,13 @@ model Message {
   read      Boolean  @default(false)
   createdAt DateTime @default(now())
 
+  // Optional private attachment (image or PDF) streamed via /api/files/message-attachments/[messageId]
+  attachmentUrl      String?
+  attachmentPublicId String?
+  attachmentName     String?
+  attachmentMimeType String?
+  attachmentSize     Int?
+
   tenancyId String
   tenancy   Tenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
 
@@ -635,6 +650,9 @@ enum NotificationType {
   RENT_DUE_SOON
   RENT_OVERDUE
   STAMP_DUTY_DEADLINE
+  MAINTENANCE_TICKET_CREATED
+  MAINTENANCE_TICKET_UPDATED
+  LATE_FEE_WAIVED
 }
 
 // ─── AGREEMENT PREFERENCES (WIZARD) ──────────────────────────────────────────
@@ -970,4 +988,89 @@ enum AnchorStatus {
   BROADCAST
   CONFIRMED
   FAILED
+}
+
+// ─── MAINTENANCE & REPAIR TICKETS ────────────────────────────────────────────
+// Links post-move-in repairs to AgreementPreferences (Step 4) responsibility
+// rules and urgent response SLA commitments. Photos use authenticated storage.
+model MaintenanceTicket {
+  id               String              @id @default(cuid())
+  tenancyId        String
+  tenancy          Tenancy             @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  reportedById     String
+  reportedBy       User                @relation("MaintenanceReporter", fields: [reportedById], references: [id])
+  category         MaintenanceCategory
+  priority         MaintenancePriority @default(NORMAL)
+  status           MaintenanceStatus   @default(OPEN)
+  title            String
+  description      String              @db.Text
+  responsibleParty String?
+  slaDueAt         DateTime?
+  estimatedCost    Decimal?            @db.Decimal(10, 2)
+  actualCost       Decimal?            @db.Decimal(10, 2)
+  resolutionNote   String?             @db.Text
+  resolvedAt       DateTime?
+  closedAt         DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  photos   MaintenancePhoto[]
+  comments MaintenanceComment[]
+
+  @@index([tenancyId, status])
+  @@index([tenancyId, createdAt])
+  @@index([reportedById])
+  @@index([status, slaDueAt])
+}
+
+model MaintenancePhoto {
+  id           String            @id @default(cuid())
+  ticketId     String
+  ticket       MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  uploadedById String
+  uploadedBy   User              @relation("MaintenancePhotoUploader", fields: [uploadedById], references: [id])
+  imageUrl     String
+  publicId     String
+  caption      String?
+  isResolution Boolean           @default(false)
+  createdAt    DateTime          @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model MaintenanceComment {
+  id        String            @id @default(cuid())
+  ticketId  String
+  ticket    MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User              @relation("MaintenanceCommentAuthor", fields: [authorId], references: [id])
+  body      String            @db.Text
+  createdAt DateTime          @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+enum MaintenanceCategory {
+  PLUMBING
+  ELECTRICAL
+  APPLIANCE
+  STRUCTURAL
+  AIRCON
+  PEST_CONTROL
+  MINOR_REPAIR
+  OTHER
+}
+
+enum MaintenancePriority {
+  LOW
+  NORMAL
+  URGENT
+}
+
+enum MaintenanceStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+  REJECTED
 }

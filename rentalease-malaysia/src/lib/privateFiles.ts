@@ -39,6 +39,14 @@ export function conditionPhotoFileHref(photoId: string): string {
   return `/api/files/condition-photos/${encodeURIComponent(photoId)}`;
 }
 
+export function maintenancePhotoFileHref(photoId: string): string {
+  return `/api/files/maintenance-photos/${encodeURIComponent(photoId)}`;
+}
+
+export function messageAttachmentFileHref(messageId: string): string {
+  return `/api/files/message-attachments/${encodeURIComponent(messageId)}`;
+}
+
 export function isPdfAssetUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   return /\.pdf(?:$|\?)/i.test(url);

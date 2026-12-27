@@ -12,6 +12,7 @@ import {
   getTenantRentPaymentDisplayStatus,
 } from '@/lib/tenantPayments';
 import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
+import { calculateRentLatePenalty } from '@/lib/latePenalty';
 import {
   depositProofFileHref,
   duitNowQrFileHref,
@@ -276,6 +277,20 @@ export default async function TenantPaymentsPage() {
                         (displayStatus === 'PENDING' ||
                           displayStatus === 'LATE') &&
                         isPaymentOverdueInMalaysia(payment.dueDate, 0, today);
+                      const penalty = calculateRentLatePenalty({
+                        dueDate: payment.dueDate,
+                        monthlyRent: Number(payment.amount),
+                        status: displayStatus,
+                        gracePeriodDays: tenancy.agreementPreferences?.gracePeriodDays,
+                        latePenaltyType: tenancy.agreementPreferences?.latePenaltyType,
+                        latePenaltyAmount:
+                          tenancy.agreementPreferences?.latePenaltyAmount !== null &&
+                          tenancy.agreementPreferences?.latePenaltyAmount !== undefined
+                            ? Number(tenancy.agreementPreferences.latePenaltyAmount)
+                            : null,
+                        lateFeeWaivedAt: payment.lateFeeWaivedAt,
+                        now: today,
+                      });
 
                       return (
                         <div
@@ -289,7 +304,22 @@ export default async function TenantPaymentsPage() {
                               </p>
                               <p className="text-xs text-white/40">
                                 {formatRM(payment.amount)}
+                                {penalty.effectiveFee > 0 && (
+                                  <span className="ml-2 text-[#f87171] font-medium">
+                                    · {t('late_fee_accrued', lang)}: {formatRM(penalty.effectiveFee)} ({t('late_fee_total_due', lang)}: {formatRM(penalty.totalPayable)})
+                                  </span>
+                                )}
                               </p>
+                              {penalty.inGracePeriod && penalty.policySummary && (
+                                <p className="mt-1 text-[11px] text-[#facc15]">
+                                  {t('late_fee_grace', lang)} · {penalty.policySummary}
+                                </p>
+                              )}
+                              {penalty.rawFee > 0 && penalty.waived && (
+                                <p className="mt-1 text-[11px] text-[#4ade80]">
+                                  {t('late_fee_waived', lang)}
+                                </p>
+                              )}
                             </div>
                             <span
                               className={`text-xs font-semibold px-2.5 py-1 rounded-full ${

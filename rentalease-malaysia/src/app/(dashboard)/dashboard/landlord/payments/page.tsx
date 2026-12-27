@@ -5,10 +5,12 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import PaymentVerificationCard from '@/components/ui/PaymentVerificationCard';
 import DepositVerificationCard from '@/components/ui/DepositVerificationCard';
+import LateFeeWaiveButton from '@/components/ui/LateFeeWaiveButton';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { PageHeader, StatCard, SectionCard } from '@/components/ui/RedesignPrimitives';
 import { getRentPaymentStatusForTenancyLifecycle } from '@/lib/tenancyLifecycle';
 import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
+import { calculateRentLatePenalty } from '@/lib/latePenalty';
 import { depositProofFileHref, isPdfAssetUrl, paymentProofFileHref } from '@/lib/privateFiles';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { localeFor, t, toLanguage } from '@/lib/i18n';
@@ -51,6 +53,13 @@ export default async function LandlordPaymentsPage({
               },
             },
             tenant: { select: { name: true, email: true } },
+            agreementPreferences: {
+              select: {
+                gracePeriodDays: true,
+                latePenaltyType: true,
+                latePenaltyAmount: true,
+              },
+            },
           },
         },
       },
@@ -362,22 +371,48 @@ export default async function LandlordPaymentsPage({
       {pagedUnderReview.length > 0 && (
         <SectionCard title="Rent — Awaiting Review" className="mb-8">
           <div className="space-y-4">
-            {pagedUnderReview.map((payment) => (
-              <PaymentRow key={payment.id} payment={payment} formatRM={formatRM}>
-                <PaymentVerificationCard
-                  paymentId={payment.id}
-                  dueDate={formatDate(payment.dueDate)}
-                  amount={formatRM(payment.amount)}
-                  status={payment.status}
-                  proofs={payment.proofs.map((proof) => ({
-                    id: proof.id,
-                    imageUrl: paymentProofFileHref(proof.id),
-                    isPdf: isPdfAssetUrl(proof.imageUrl),
-                    createdAt: proof.createdAt,
-                  }))}
-                />
-              </PaymentRow>
-            ))}
+            {pagedUnderReview.map((payment) => {
+              const penalty = calculateRentLatePenalty({
+                dueDate: payment.dueDate,
+                monthlyRent: Number(payment.amount),
+                status: payment.status,
+                gracePeriodDays: payment.tenancy.agreementPreferences?.gracePeriodDays,
+                latePenaltyType: payment.tenancy.agreementPreferences?.latePenaltyType,
+                latePenaltyAmount:
+                  payment.tenancy.agreementPreferences?.latePenaltyAmount !== null &&
+                  payment.tenancy.agreementPreferences?.latePenaltyAmount !== undefined
+                    ? Number(payment.tenancy.agreementPreferences.latePenaltyAmount)
+                    : null,
+                lateFeeWaivedAt: payment.lateFeeWaivedAt,
+                now: today,
+              });
+              return (
+                <PaymentRow key={payment.id} payment={payment} formatRM={formatRM}>
+                  {penalty.rawFee > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className={penalty.waived ? 'text-[#4ade80]' : 'text-[#f87171]'}>
+                        {penalty.waived
+                          ? t('late_fee_waived', lang)
+                          : `${t('late_fee_accrued', lang)}: ${formatRM(penalty.effectiveFee)} · ${t('late_fee_total_due', lang)}: ${formatRM(penalty.totalPayable)}`}
+                      </span>
+                      <LateFeeWaiveButton paymentId={payment.id} isWaived={penalty.waived} />
+                    </div>
+                  )}
+                  <PaymentVerificationCard
+                    paymentId={payment.id}
+                    dueDate={formatDate(payment.dueDate)}
+                    amount={formatRM(payment.amount)}
+                    status={payment.status}
+                    proofs={payment.proofs.map((proof) => ({
+                      id: proof.id,
+                      imageUrl: paymentProofFileHref(proof.id),
+                      isPdf: isPdfAssetUrl(proof.imageUrl),
+                      createdAt: proof.createdAt,
+                    }))}
+                  />
+                </PaymentRow>
+              );
+            })}
           </div>
         </SectionCard>
       )}
@@ -388,9 +423,23 @@ export default async function LandlordPaymentsPage({
           <div className="space-y-4">
             {pagedPending.map((payment) => {
               const isOverdue = isPaymentOverdueInMalaysia(payment.dueDate, 0, today);
+              const penalty = calculateRentLatePenalty({
+                dueDate: payment.dueDate,
+                monthlyRent: Number(payment.amount),
+                status: payment.status,
+                gracePeriodDays: payment.tenancy.agreementPreferences?.gracePeriodDays,
+                latePenaltyType: payment.tenancy.agreementPreferences?.latePenaltyType,
+                latePenaltyAmount:
+                  payment.tenancy.agreementPreferences?.latePenaltyAmount !== null &&
+                  payment.tenancy.agreementPreferences?.latePenaltyAmount !== undefined
+                    ? Number(payment.tenancy.agreementPreferences.latePenaltyAmount)
+                    : null,
+                lateFeeWaivedAt: payment.lateFeeWaivedAt,
+                now: today,
+              });
               return (
                 <PaymentRow key={payment.id} payment={payment} formatRM={formatRM}>
-                  <div className="mt-2">
+                  <div className="mt-2 flex flex-wrap items-center gap-2.5">
                     <span
                       className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ring-1 ring-inset ${
                         isOverdue
@@ -400,9 +449,24 @@ export default async function LandlordPaymentsPage({
                     >
                       {isOverdue ? 'Overdue' : 'Pending'}
                     </span>
-                    <span className="text-xs text-white/40 ml-2">
+                    <span className="text-xs text-white/40">
                       Due {formatDate(payment.dueDate)}
                     </span>
+                    {penalty.inGracePeriod && penalty.policySummary && (
+                      <span className="text-[11px] text-[#facc15]">
+                        {t('late_fee_grace', lang)} · {penalty.policySummary}
+                      </span>
+                    )}
+                    {penalty.rawFee > 0 && (
+                      <>
+                        <span className={`text-xs font-medium ${penalty.waived ? 'text-[#4ade80]' : 'text-[#f87171]'}`}>
+                          {penalty.waived
+                            ? t('late_fee_waived', lang)
+                            : `${t('late_fee_accrued', lang)}: ${formatRM(penalty.effectiveFee)} (${t('late_fee_total_due', lang)}: ${formatRM(penalty.totalPayable)})`}
+                        </span>
+                        <LateFeeWaiveButton paymentId={payment.id} isWaived={penalty.waived} />
+                      </>
+                    )}
                   </div>
                 </PaymentRow>
               );

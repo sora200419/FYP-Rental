@@ -73,6 +73,14 @@ function FileTextIcon({ className }: { className?: string }) {
     </svg>
   );
 }
+function WrenchIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+        d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
+    </svg>
+  );
+}
 function LogOutIcon({ className }: { className?: string }) {
   return (
     <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -91,6 +99,7 @@ const landlordLinks: NavLink[] = [
   { href: '/dashboard/landlord/properties',  labelKey: 'nav_properties',  Icon: BuildingIcon },
   { href: '/dashboard/landlord/tenancies',   labelKey: 'nav_tenancies',   Icon: UsersIcon },
   { href: '/dashboard/landlord/payments',    labelKey: 'nav_payments',    Icon: CreditCardIcon },
+  { href: '/dashboard/landlord/maintenance', labelKey: 'nav_maintenance', Icon: WrenchIcon },
   { href: '/dashboard/landlord/messages',    labelKey: 'nav_messages',    Icon: MessageIcon },
 ];
 
@@ -99,6 +108,7 @@ const tenantLinks: NavLink[] = [
   { href: '/dashboard/tenant/tenancy',      labelKey: 'nav_my_tenancy',  Icon: FileTextIcon },
   { href: '/dashboard/tenant/payments',     labelKey: 'nav_payments',    Icon: CreditCardIcon },
   { href: '/dashboard/tenant/conditions',   labelKey: 'nav_conditions',  Icon: CheckSquareIcon },
+  { href: '/dashboard/tenant/maintenance',  labelKey: 'nav_maintenance', Icon: WrenchIcon },
   { href: '/dashboard/tenant/messages',     labelKey: 'nav_messages',    Icon: MessageIcon },
 ];
 

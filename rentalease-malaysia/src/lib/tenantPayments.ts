@@ -74,6 +74,13 @@ export function buildTenantPaymentsTenancyQuery(tenantId: string) {
         orderBy: { createdAt: 'desc' as const },
         select: { id: true, imageUrl: true },
       },
+      agreementPreferences: {
+        select: {
+          gracePeriodDays: true,
+          latePenaltyType: true,
+          latePenaltyAmount: true,
+        },
+      },
     },
   };
 }

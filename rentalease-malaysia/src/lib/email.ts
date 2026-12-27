@@ -428,3 +428,52 @@ export async function sendEmailVerificationEmail(
   );
 }
 
+export async function sendMaintenanceTicketEmail(
+  to: string,
+  recipientName: string,
+  propertyAddress: string,
+  ticketTitle: string,
+  priority: string,
+  category: string,
+  linkPath: string,
+) {
+  await send(
+    to,
+    `New maintenance request (${priority}): ${ticketTitle}`,
+    base(
+      'New Maintenance Request',
+      p(`Hi ${h(recipientName)},`) +
+        p(
+          `A new <strong>${h(priority)}</strong> maintenance request under <strong>${h(category)}</strong> has been logged for <strong>${h(propertyAddress)}</strong>.`,
+        ) +
+        p(`<strong>Issue:</strong> ${h(ticketTitle)}`),
+      { label: 'View Maintenance Ticket', url: `${appBaseUrl()}${linkPath}` },
+    ),
+  );
+}
+
+export async function sendMaintenanceUpdateEmail(
+  to: string,
+  recipientName: string,
+  propertyAddress: string,
+  ticketTitle: string,
+  newStatus: string,
+  note: string | null,
+  linkPath: string,
+) {
+  await send(
+    to,
+    `Maintenance update (${newStatus}): ${ticketTitle}`,
+    base(
+      'Maintenance Request Updated',
+      p(`Hi ${h(recipientName)},`) +
+        p(
+          `The maintenance request <strong>${h(ticketTitle)}</strong> for <strong>${h(propertyAddress)}</strong> is now <strong>${h(newStatus)}</strong>.`,
+        ) +
+        (note ? p(`<strong>Note:</strong> ${h(note)}`) : ''),
+      { label: 'Open Maintenance Board', url: `${appBaseUrl()}${linkPath}` },
+    ),
+  );
+}
+
+
