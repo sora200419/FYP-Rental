@@ -63,6 +63,8 @@ async function main() {
 
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD_RAW, 10);
 
+  const seedTimestamp = new Date();
+
   // 1. Demo Users (Admin, Landlord, 2 Tenants)
   const admin = await prisma.user.upsert({
     where: { email: 'admin@rentalease.demo' },
@@ -72,6 +74,9 @@ async function main() {
       password: passwordHash,
       role: 'ADMIN',
       isVerified: true,
+      emailVerifiedAt: seedTimestamp,
+      termsAcceptedAt: seedTimestamp,
+      privacyAcceptedAt: seedTimestamp,
       language: 'en',
     },
     update: {},
@@ -87,6 +92,9 @@ async function main() {
       phone: '012-3456789',
       icNumber: '850412145671',
       isVerified: true,
+      emailVerifiedAt: seedTimestamp,
+      termsAcceptedAt: seedTimestamp,
+      privacyAcceptedAt: seedTimestamp,
       language: 'en',
       bankName: 'Maybank',
       bankAccountNo: '1640 1234 5678',
@@ -109,6 +117,9 @@ async function main() {
       phone: '013-9876543',
       icNumber: '960823105432',
       isVerified: true,
+      emailVerifiedAt: seedTimestamp,
+      termsAcceptedAt: seedTimestamp,
+      privacyAcceptedAt: seedTimestamp,
       language: 'ms',
     },
     update: {},
@@ -124,6 +135,9 @@ async function main() {
       phone: '016-2233445',
       icNumber: '941105075123',
       isVerified: true,
+      emailVerifiedAt: seedTimestamp,
+      termsAcceptedAt: seedTimestamp,
+      privacyAcceptedAt: seedTimestamp,
       language: 'en',
     },
     update: {},

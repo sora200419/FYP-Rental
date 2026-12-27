@@ -51,6 +51,7 @@ export async function DELETE(
 
     return {
       kind: 'deleted' as const,
+      imageUrl: photo.imageUrl,
       publicId: photo.publicId,
       snapshot: {
         id: photo.id,
@@ -85,7 +86,7 @@ export async function DELETE(
   });
 
   try {
-    await deleteConditionPhoto(result.publicId);
+    await deleteConditionPhoto({ url: result.imageUrl, publicId: result.publicId });
   } catch (err) {
     console.error('Cloudinary delete failed:', err);
   }

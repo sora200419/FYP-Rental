@@ -80,6 +80,8 @@ const COPY = {
       'PDPA 2010',
     ],
     footerTag: 'Digital Tenancy Management for Malaysia',
+    footerPrivacy: 'Privacy Policy',
+    footerTerms: 'Terms of Service',
     footerNote: 'Informational estimates only — consult LHDN Malaysia or a qualified solicitor for binding legal or tax advice.',
   },
   ms: {
@@ -151,6 +153,8 @@ const COPY = {
       'PDPA 2010',
     ],
     footerTag: 'Pengurusan Penyewaan Digital untuk Malaysia',
+    footerPrivacy: 'Dasar Privasi',
+    footerTerms: 'Terma Perkhidmatan',
     footerNote: 'Anggaran maklumat sahaja — rujuk LHDN Malaysia atau peguam bertauliah untuk nasihat perundangan atau cukai yang mengikat.',
   },
 } as const;
@@ -423,6 +427,14 @@ export default function LandingPageClient({
               {c.footerTag} ·{' '}
               <Link href="/verify" className="text-[#E8B84B] hover:underline">
                 {c.navVerify}
+              </Link>{' '}
+              ·{' '}
+              <Link href="/privacy" className="hover:text-[#E8B84B] transition-colors">
+                {c.footerPrivacy}
+              </Link>{' '}
+              ·{' '}
+              <Link href="/terms" className="hover:text-[#E8B84B] transition-colors">
+                {c.footerTerms}
               </Link>
             </p>
           </div>

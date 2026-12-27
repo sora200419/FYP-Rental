@@ -62,6 +62,7 @@ export const authOptions: NextAuthOptions = {
             isSuspended: true,
             deletedAt: true,
             passwordChangedAt: true,
+            emailVerifiedAt: true,
           },
         });
 
@@ -98,6 +99,16 @@ export const authOptions: NextAuthOptions = {
 
         if (user.isSuspended) {
           throw new Error('Your account has been suspended. Please contact support.');
+        }
+
+        if (
+          process.env.REQUIRE_EMAIL_VERIFICATION === 'true' &&
+          user.role !== 'ADMIN' &&
+          !user.emailVerifiedAt
+        ) {
+          throw new Error(
+            'Please verify your email address before signing in. Check your inbox or request a new verification link.',
+          );
         }
 
         return {

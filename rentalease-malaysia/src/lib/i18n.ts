@@ -415,6 +415,19 @@ export const messagesEn = {
   exif_captured: 'Taken',
   exif_camera: 'Camera',
 
+  // Email verification banner & profile status
+  email_verify_banner_title: 'Please verify your email address',
+  email_verify_banner_body:
+    'Confirm your email to ensure you receive rent reminders, LHDN deadlines, and password recovery links.',
+  email_verify_resend: 'Resend verification email',
+  email_verify_resending: 'Sending…',
+  email_verify_sent: 'Verification link sent. Please check your inbox (and spam folder).',
+  email_verify_already: 'Your email address is already verified.',
+  email_verify_error: 'Could not send verification email. Please try again later.',
+  email_status_label: 'Email Verification',
+  email_status_verified: 'Verified',
+  email_status_unverified: 'Unverified',
+
   // Common actions
   common_cancel: 'Cancel',
   common_save: 'Save',
@@ -817,6 +830,19 @@ export const messagesMs: Record<MessageKey, string> = {
   meter_usage_delta: 'Perbezaan Penggunaan',
   exif_captured: 'Diambil',
   exif_camera: 'Kamera',
+
+  // Email verification banner & profile status
+  email_verify_banner_title: 'Sila sahkan alamat e-mel anda',
+  email_verify_banner_body:
+    'Sahkan e-mel anda untuk memastikan peringatan sewa, tarikh akhir LHDN, dan pautan tetapan semula kata laluan dapat diterima.',
+  email_verify_resend: 'Hantar semula e-mel pengesahan',
+  email_verify_resending: 'Menghantar…',
+  email_verify_sent: 'Pautan pengesahan telah dihantar. Sila semak peti masuk (dan folder spam).',
+  email_verify_already: 'Alamat e-mel anda sudah disahkan.',
+  email_verify_error: 'Tidak dapat menghantar e-mel pengesahan. Sila cuba lagi kemudian.',
+  email_status_label: 'Pengesahan E-mel',
+  email_status_verified: 'Disahkan',
+  email_status_unverified: 'Belum disahkan',
 
   // Common actions
   common_cancel: 'Batal',

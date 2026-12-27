@@ -23,6 +23,9 @@ const registerSchema = z
       .trim()
       .min(1, 'IC number is required')
       .refine(isValidMalaysianIc, 'Enter a valid 12-digit Malaysian IC number (e.g. 900101-14-5678)'),
+    acceptedTerms: z.literal(true, {
+      message: 'You must agree to the Terms of Service and Privacy Policy',
+    }),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'Passwords do not match',
@@ -45,7 +48,7 @@ export default function RegisterPage() {
     formState: { errors },
   } = useForm<RegisterFormData>({
     resolver: zodResolver(registerSchema),
-    defaultValues: { role: 'TENANT' },
+    defaultValues: { role: 'TENANT', acceptedTerms: false as unknown as true },
   });
 
   const onSubmit = async (data: RegisterFormData) => {
@@ -53,12 +56,13 @@ export default function RegisterPage() {
     setServerError(null);
 
     try {
-      const { confirmPassword, ...fields } = data;
+      const { confirmPassword, acceptedTerms, ...fields } = data;
       void confirmPassword;
       const formData = new FormData();
       Object.entries(fields).forEach(([key, value]) => {
         if (value !== undefined && value !== '') formData.append(key, value);
       });
+      formData.append('acceptedTerms', String(acceptedTerms));
 
       const response = await fetch('/api/register', { method: 'POST', body: formData });
       const result = (await response.json().catch(() => null)) as { error?: string } | null;
@@ -68,7 +72,7 @@ export default function RegisterPage() {
         return;
       }
 
-      router.push('/login?registered=true');
+      router.push('/login?registered=true&verifyEmail=pending');
     } catch {
       setServerError('Network error. Please try again.');
     } finally {
@@ -196,6 +200,30 @@ export default function RegisterPage() {
                 </label>
               ))}
             </div>
+          </div>
+
+          <div className="rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-3">
+            <label className="flex items-start gap-2.5 text-xs leading-relaxed text-white/65 cursor-pointer">
+              <input
+                {...register('acceptedTerms')}
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/25 bg-white/5 accent-[#C49A3C]"
+              />
+              <span>
+                I agree to the{' '}
+                <Link href="/terms" target="_blank" className="text-[#E8B84B] underline hover:opacity-80">
+                  Terms of Service
+                </Link>{' '}
+                and{' '}
+                <Link href="/privacy" target="_blank" className="text-[#E8B84B] underline hover:opacity-80">
+                  Privacy Policy (PDPA 2010)
+                </Link>
+                , and acknowledge that non-IC tenancy details are processed by AI for draft generation (MyKad numbers are redacted automatically).
+              </span>
+            </label>
+            {errors.acceptedTerms && (
+              <p className="mt-1.5 text-xs text-[#f87171]">{errors.acceptedTerms.message}</p>
+            )}
           </div>
 
           {serverError && (

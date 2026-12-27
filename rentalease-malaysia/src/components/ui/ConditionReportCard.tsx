@@ -448,7 +448,7 @@ export default function ConditionReportCard({
                   className="relative block w-28 h-28 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-90 transition-opacity"
                   title={photo.caption ?? `${room} photo`}>
                   <Image src={photo.imageUrl} alt={photo.caption ?? `${room} condition`}
-                    fill className="object-cover" sizes="112px" />
+                    fill unoptimized className="object-cover" sizes="112px" />
                 </a>
                 {canDelete && (
                   <DeletePhotoButton reportId={reportId} photoId={photo.id} onError={setPhotoError} />
@@ -580,7 +580,7 @@ export default function ConditionReportCard({
                           className="relative block w-28 h-28 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-90 transition-opacity"
                           title={photo.caption ?? `${room} photo`}>
                           <Image src={photo.imageUrl} alt={photo.caption ?? `${room} condition`}
-                            fill className="object-cover" sizes="112px" />
+                            fill unoptimized className="object-cover" sizes="112px" />
                           {photo.uploadedById !== createdById && (
                             <div className="absolute top-1 right-1 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740] text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                               Other party

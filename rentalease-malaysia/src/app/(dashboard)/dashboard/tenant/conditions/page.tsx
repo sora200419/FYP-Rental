@@ -16,6 +16,7 @@ import {
   canReviewConditionReport,
   canUploadConditionPhoto,
 } from '@/lib/conditionReportWorkflow';
+import { conditionPhotoFileHref } from '@/lib/privateFiles';
 
 export default async function TenantConditionsPage({
   searchParams,
@@ -258,7 +259,7 @@ export default async function TenantConditionsPage({
                   photos={report.photos.map((p) => ({
                     id: p.id,
                     room: p.room,
-                    imageUrl: p.imageUrl,
+                    imageUrl: conditionPhotoFileHref(p.id),
                     caption: p.caption,
                     uploadedById: p.uploadedById,
                     capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,

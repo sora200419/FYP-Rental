@@ -150,7 +150,7 @@ export async function DELETE(
     const report = await tx.conditionReport.findUnique({
       where: { id },
       include: {
-        photos: { select: { id: true, publicId: true } },
+        photos: { select: { id: true, imageUrl: true, publicId: true } },
         tenancy: {
           include: {
             room: {
@@ -196,7 +196,7 @@ export async function DELETE(
 
     return {
       kind: 'deleted' as const,
-      publicIds: report.photos.map((p) => p.publicId),
+      photos: report.photos.map((p) => ({ url: p.imageUrl, publicId: p.publicId })),
       snapshot: {
         id: report.id,
         tenancyId: report.tenancyId,
@@ -236,7 +236,7 @@ export async function DELETE(
     ipAddress: getIp(req),
   });
 
-  await Promise.allSettled(result.publicIds.map((publicId) => deleteConditionPhoto(publicId)));
+  await Promise.allSettled(result.photos.map((photo) => deleteConditionPhoto(photo)));
 
   return NextResponse.json({ message: 'Condition report deleted' });
 }

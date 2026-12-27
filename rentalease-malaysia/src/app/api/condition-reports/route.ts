@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { canCreateMoveInConditionReport } from '@/lib/tenancyLifecycle';
 import { requireActiveSession } from '@/lib/authz';
 import { parseMeterReadingInput } from '@/lib/meterReadings';
+import { conditionPhotoFileHref } from '@/lib/privateFiles';
 
 export async function GET(request: Request) {
   const auth = await requireActiveSession(['LANDLORD', 'TENANT']);
@@ -54,7 +55,15 @@ export async function GET(request: Request) {
     orderBy: { createdAt: 'desc' },
   });
 
-  return NextResponse.json(reports);
+  const proxiedReports = reports.map((report) => ({
+    ...report,
+    photos: report.photos.map((photo) => ({
+      ...photo,
+      imageUrl: conditionPhotoFileHref(photo.id),
+    })),
+  }));
+
+  return NextResponse.json(proxiedReports);
 }
 
 export async function POST(request: Request) {

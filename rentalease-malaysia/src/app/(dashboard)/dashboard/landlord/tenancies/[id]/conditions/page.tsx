@@ -12,6 +12,7 @@ import {
   canEditConditionChecklist,
   canUploadConditionPhoto,
 } from '@/lib/conditionReportWorkflow';
+import { conditionPhotoFileHref } from '@/lib/privateFiles';
 
 export default async function LandlordConditionsPage({
   params,
@@ -177,7 +178,7 @@ export default async function LandlordConditionsPage({
                   photos={report.photos.map((p) => ({
                     id: p.id,
                     room: p.room,
-                    imageUrl: p.imageUrl,
+                    imageUrl: conditionPhotoFileHref(p.id),
                     caption: p.caption,
                     uploadedById: p.uploadedById,
                     capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,

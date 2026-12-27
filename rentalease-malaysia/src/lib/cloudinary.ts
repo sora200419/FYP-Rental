@@ -71,8 +71,9 @@ export async function deletePaymentProof(
     .catch(() => null);
 }
 
-// Condition report photo. Uploaded without incoming transformation so original
-// EXIF capture metadata (timestamp / camera model) is preserved for evidence.
+// Condition report photo. Stored as an authenticated private asset without
+// incoming transformation so original EXIF capture metadata (timestamp /
+// camera model) is preserved for evidence.
 export async function uploadConditionPhoto(
   fileBuffer: Buffer,
   mimeType: string,
@@ -80,6 +81,7 @@ export async function uploadConditionPhoto(
   const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
     folder: 'rentalease/conditions',
     public_id: newPublicId(),
+    type: PRIVATE_TYPE,
     resource_type: 'image',
     image_metadata: true,
   });
@@ -90,8 +92,26 @@ export async function uploadConditionPhoto(
   return { url: result.secure_url, publicId: result.public_id, imageMetadata };
 }
 
-export async function deleteConditionPhoto(publicId: string): Promise<void> {
-  await cloudinary.uploader.destroy(publicId, { resource_type: 'image' });
+export async function deleteConditionPhoto(
+  asset: string | { url?: string | null; publicId: string },
+): Promise<void> {
+  if (typeof asset !== 'string' && asset.url) {
+    const type = isPrivateAssetUrl(asset.url) ? PRIVATE_TYPE : 'upload';
+    await cloudinary.uploader
+      .destroy(asset.publicId, { resource_type: 'image', type })
+      .catch(() => null);
+    return;
+  }
+
+  const publicId = typeof asset === 'string' ? asset : asset.publicId;
+  const authImg = await cloudinary.uploader
+    .destroy(publicId, { resource_type: 'image', type: PRIVATE_TYPE })
+    .catch(() => null);
+  if (authImg?.result === 'ok') return;
+
+  await cloudinary.uploader
+    .destroy(publicId, { resource_type: 'image', type: 'upload' })
+    .catch(() => null);
 }
 
 export async function uploadPropertyPhoto(

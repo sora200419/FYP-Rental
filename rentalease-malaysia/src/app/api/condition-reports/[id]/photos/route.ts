@@ -10,6 +10,7 @@ import {
   extractPhotoExifFromCloudinaryMetadata,
 } from '@/lib/exif';
 import { sha256Buffer } from '@/lib/evidenceHash';
+import { conditionPhotoFileHref } from '@/lib/privateFiles';
 
 const MAX_PHOTOS_PER_REPORT = 40;
 const MAX_ROOM_LENGTH = 80;
@@ -78,7 +79,7 @@ export async function POST(
     return NextResponse.json({ error: rate.message }, { status: 429 });
   }
 
-  let uploadedPublicId: string | null = null;
+  let uploadedAsset: { url: string; publicId: string } | null = null;
   try {
     let formData: FormData;
     try {
@@ -127,7 +128,7 @@ export async function POST(
       validation.file.buffer,
       validation.file.mimeType,
     );
-    uploadedPublicId = publicId;
+    uploadedAsset = { url, publicId };
 
     const cloudExif = extractPhotoExifFromCloudinaryMetadata(imageMetadata);
     const capturedAt = bufferExif.capturedAt ?? cloudExif.capturedAt;
@@ -189,8 +190,8 @@ export async function POST(
     });
 
     if (result.kind !== 'created') {
-      await deleteConditionPhoto(uploadedPublicId).catch(() => {});
-      uploadedPublicId = null;
+      await deleteConditionPhoto(uploadedAsset).catch(() => {});
+      uploadedAsset = null;
       if (result.kind === 'not_found') {
         return NextResponse.json({ error: 'Report not found.' }, { status: 404 });
       }
@@ -206,14 +207,20 @@ export async function POST(
       );
     }
 
-    uploadedPublicId = null;
+    uploadedAsset = null;
     return NextResponse.json(
-      { message: 'Photo uploaded.', photo: result.photo },
+      {
+        message: 'Photo uploaded.',
+        photo: {
+          ...result.photo,
+          imageUrl: conditionPhotoFileHref(result.photo.id),
+        },
+      },
       { status: 201 },
     );
   } catch (error) {
-    if (uploadedPublicId) {
-      await deleteConditionPhoto(uploadedPublicId).catch(() => {});
+    if (uploadedAsset) {
+      await deleteConditionPhoto(uploadedAsset).catch(() => {});
     }
     console.error('Condition photo upload error:', error);
     return NextResponse.json(

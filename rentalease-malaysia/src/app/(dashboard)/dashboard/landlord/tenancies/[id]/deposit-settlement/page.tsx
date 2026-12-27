@@ -8,7 +8,7 @@ import DepositSettlementClient from './DepositSettlementClient';
 import { attachEvidencePhotosToDeductions } from '@/lib/depositSettlementWorkflow';
 import { hasCalendarDatePassedInMalaysia } from '@/lib/malaysiaTime';
 import { isZeroDeposit } from '@/lib/tenancyLifecycle';
-import { isPdfAssetUrl, refundProofFileHref } from '@/lib/privateFiles';
+import { conditionPhotoFileHref, isPdfAssetUrl, refundProofFileHref } from '@/lib/privateFiles';
 
 export default async function DepositSettlementPage({
   params,
@@ -60,7 +60,7 @@ export default async function DepositSettlementPage({
     moveOutReport?.photos.map((p) => ({
       id: p.id,
       area: p.room,
-      imageUrl: p.imageUrl,
+      imageUrl: conditionPhotoFileHref(p.id),
     })) ?? [];
 
   const warnings: string[] = [];

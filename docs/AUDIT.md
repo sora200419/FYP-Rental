@@ -214,3 +214,18 @@ Added `tests/unit/audit-fixes.test.ts`, `security.test.ts`, `flow-gaps.test.ts` 
    - It says KYC needs proof of address.
    - It says Gemini does OCR.
    - Update it before submission.
+
+---
+
+## Round 3 update (2026-12) — Resolved in Blockchain Stage 1, Route A & Route B
+
+The following items from Part 2 above are now **resolved**:
+
+- **All sensitive files private.** Payment, deposit, refund proofs, DuitNow QR codes, LHDN stamp certificates, and `ConditionPhoto` assets now upload as Cloudinary `authenticated` private assets and stream through `/api/files/*` with `private, no-store` headers and `DRAFT` isolation (`scripts/make-private-assets.ts` updated to migrate legacy condition photos too).
+- **Registration anti-enumeration & legal consent.** `/api/register` performs a single combined email/IC lookup returning one unified 409 error and requires mandatory Terms & PDPA 2010 consent (`termsAcceptedAt`, `privacyAcceptedAt`).
+- **Email verification.** Added hashed `EmailVerificationToken` model, `/verify-email`, `/api/verify-email`, `/api/verify-email/resend`, dashboard/profile verification banner & badge, and optional strict sign-in gating (`REQUIRE_EMAIL_VERIFICATION="true"`).
+- **Public PDPA 2010 & AI disclosure pages.** Added `/privacy` (explicitly disclosing IC redaction and non-IC fields sent to Anthropic, retention, and Act 709 rights) and `/terms` (statutory, LHDN, and Sepolia testnet disclaimers).
+- **On-chain verification & Evidence Bundle.** `verifyHashOnChain` is live via the multi-milestone `BlockchainAnchor` ledger, in-app panel, public zero-upload `/verify` portal, and PDF/JSON Evidence Bundle export.
+- **LHDN stamping, reminders & tax export.** Added 30-day stamping countdown/certificate upload/anchoring, daily cron reminders for rent due-soon (3d), overdue rent (1/7/14d respecting grace period), and LHDN stamping deadlines (7d left / 1d overdue), plus landlord payments filtering, pagination (20/page), and formula-safe UTF-8 BOM CSV export.
+- **Security & CI.** Added in-app password change (`/api/profile/change-password`) revoking stale JWTs via `passwordChangedAt`, dynamic icons/OG/robots/sitemap, and upgraded `.github/workflows/ci.yml` actions to `v7` (Node 24 runtime).
+

@@ -7,6 +7,7 @@ import Link from 'next/link'
 import ConditionComparisonView from '@/components/ui/ConditionComparisonView'
 import { groupPhotosForComparison } from '@/lib/compareConditionReports'
 import { buildTenantConditionTenancyQuery } from '@/lib/conditionReports'
+import { conditionPhotoFileHref } from '@/lib/privateFiles'
 
 export default async function TenantCompareConditionsPage({
   searchParams,
@@ -81,10 +82,12 @@ export default async function TenantCompareConditionsPage({
   const comparison = groupPhotosForComparison(
     moveInReport.photos.map((p) => ({
       ...p,
+      imageUrl: conditionPhotoFileHref(p.id),
       capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
     })),
     moveOutReport.photos.map((p) => ({
       ...p,
+      imageUrl: conditionPhotoFileHref(p.id),
       capturedAt: p.capturedAt ? p.capturedAt.toISOString() : null,
     })),
   )

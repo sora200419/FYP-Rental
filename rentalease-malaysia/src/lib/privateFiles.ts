@@ -35,6 +35,10 @@ export function stampCertificateFileHref(agreementId: string): string {
   return `/api/files/stamp-certificates/${encodeURIComponent(agreementId)}`;
 }
 
+export function conditionPhotoFileHref(photoId: string): string {
+  return `/api/files/condition-photos/${encodeURIComponent(photoId)}`;
+}
+
 export function isPdfAssetUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   return /\.pdf(?:$|\?)/i.test(url);

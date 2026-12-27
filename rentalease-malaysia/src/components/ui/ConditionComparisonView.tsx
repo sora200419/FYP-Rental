@@ -102,6 +102,7 @@ function PhotoGrid({
               src={photo.imageUrl}
               alt={photo.caption ?? 'Condition photo'}
               fill
+              unoptimized
               className="object-cover"
               sizes="120px"
             />

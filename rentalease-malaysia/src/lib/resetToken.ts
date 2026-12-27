@@ -9,3 +9,10 @@ import crypto from 'crypto';
 export function hashResetToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
+
+export function hashVerificationToken(rawToken: string): string {
+  return hashResetToken(rawToken);
+}
+
+export const hashOneTimeToken = hashResetToken;
+

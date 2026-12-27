@@ -20,20 +20,21 @@ If your provider gives you a pooled connection string (pgBouncer), use the direc
 | PostgreSQL | `DATABASE_URL` | Migrations live in `prisma/migrations` |
 | NextAuth | `NEXTAUTH_SECRET`, `NEXTAUTH_URL` | `NEXTAUTH_URL` must be the public URL; email links are built from it |
 | Anthropic | `ANTHROPIC_API_KEY` | Model `claude-haiku-5-5` (set in `src/lib/ai.ts`). Create the key in the Claude Console and set a monthly spend limit |
-| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**`. KYC, DuitNow QR, signature, payment, deposit, and refund proofs use `authenticated` private storage |
+| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**`. KYC, DuitNow QR, signature/payment/deposit/refund proofs, LHDN stamp certificates, and condition report photos all use `authenticated` private storage served via `/api/files/*` |
 | Upstash Redis | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limiting and distributed lock for blockchain nonce serialization |
 | Resend | `RESEND_API_KEY`, `EMAIL_FROM` | Verify the sender domain. Resend's default test sender only delivers to your own address |
+| Email verification (optional) | `REQUIRE_EMAIL_VERIFICATION` | Set `"true"` once Resend domain verification is active to block unverified non-admin sign-ins. Default `"false"` keeps onboarding usable with a dashboard verification banner |
 | Admin bootstrap | `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters), `ADMIN_NAME` (optional) | Created via `npm run deploy:migrate` or `npm run admin:bootstrap`. If a non-admin account already uses `ADMIN_EMAIL` it is left alone; pick another email |
 | Sepolia (optional) | `BLOCKCHAIN_PRIVATE_KEY`, `SEPOLIA_RPC_URL` | Dedicated wallet with test ETH only. If unset, anchoring is skipped and logged |
 
 ## 3. Health check & CI
 
 - **`GET /api/health`** (excluded from NextAuth proxy middleware in `src/proxy.ts`): probes PostgreSQL with `SELECT 1` and returns `200 ok` or `503 degraded` along with boolean-only integration configuration flags (`Cache-Control: no-store`). Never exposes secrets or raw error strings.
-- **GitHub Actions CI** (`.github/workflows/ci.yml`): runs `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, and `npm run build` on every push and PR to `main`.
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): uses Node 24-native actions (`actions/checkout@v7`, `actions/setup-node@v7`) to run `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, and `npm run build` on every push and PR to `main`.
 
 ## 4. Cron
 
-`rentalease-malaysia/vercel.json` schedules `/api/cron/expire-tenancies` daily at `0 17 * * *`, which is 17:00 UTC (01:00 Malaysia time).
+`rentalease-malaysia/vercel.json` schedules `/api/cron/expire-tenancies` daily at `0 17 * * *`, which is 17:00 UTC (01:00 Malaysia time). It handles tenancy expiry, stale invitation cleanup, ending-soon notices (30d/7d), pending Sepolia anchor retries, rent due-soon reminders (3d), overdue rent notices (days 1/7/14 respecting grace period), and LHDN 30-day stamping deadline reminders (7d left / 1d overdue).
 
 - Set `CRON_SECRET` in Vercel. Vercel then sends `Authorization: Bearer <CRON_SECRET>` automatically.
 - To trigger it by hand:
@@ -74,9 +75,9 @@ npx prisma migrate dev --name <change>
 npx tsx scripts/delete-users.ts <userId> [<userId> ...]
 ```
 
-### One-off: make existing identity files private
+### One-off: make existing sensitive files private
 
-KYC images and signed agreement scans uploaded before the switch to private storage are still public. Run this once per environment, with that environment's `DATABASE_URL` and `CLOUDINARY_*` set. It is safe to run again.
+KYC images, signed agreement scans, payment/deposit/refund slips, and condition report photos uploaded before the switch to private storage stay public until migrated. Run this once per environment, with that environment's `DATABASE_URL` and `CLOUDINARY_*` set. It is safe to run again.
 
 ```bash
 npx tsx scripts/make-private-assets.ts

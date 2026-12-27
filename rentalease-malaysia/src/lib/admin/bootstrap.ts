@@ -85,6 +85,7 @@ export async function ensureAdminBootstrap(): Promise<AdminBootstrapDecision['st
         password: passwordHash,
         role: 'ADMIN',
         isVerified: true,
+        emailVerifiedAt: new Date(),
       },
       update: {},
     });

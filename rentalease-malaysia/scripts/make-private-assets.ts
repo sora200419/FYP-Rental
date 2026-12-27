@@ -94,6 +94,18 @@ async function main() {
     }
   }
 
+  const conditionPhotos = await prisma.conditionPhoto.findMany({
+    select: { id: true, imageUrl: true, publicId: true },
+  });
+  console.log(`Condition photos: ${conditionPhotos.length}`);
+  for (const photo of conditionPhotos) {
+    const url = await convert(photo.imageUrl, photo.publicId);
+    if (url) {
+      await prisma.conditionPhoto.update({ where: { id: photo.id }, data: { imageUrl: url } });
+      converted += 1;
+    }
+  }
+
   console.log(`Done. Converted ${converted} file(s) to private.`);
 }
 

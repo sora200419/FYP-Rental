@@ -24,6 +24,7 @@ import LandlordPaymentInfoCard from '@/components/ui/LandlordPaymentInfoCard';
 import StampDutyCalculator from '@/components/ui/StampDutyCalculator';
 import { calculateDurationMonths } from '@/lib/stampDuty';
 import {
+  conditionPhotoFileHref,
   depositProofFileHref,
   duitNowQrFileHref,
   isPdfAssetUrl,
@@ -211,7 +212,7 @@ export default async function TenantTenancyPage({
     report.photos.map((photo) => ({
       id: photo.id,
       area: photo.room,
-      imageUrl: photo.imageUrl,
+      imageUrl: conditionPhotoFileHref(photo.id),
     })),
   );
 

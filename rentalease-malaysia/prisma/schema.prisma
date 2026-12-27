@@ -35,6 +35,11 @@ model User {
   // JWT after a password reset.
   passwordChangedAt DateTime?
 
+  // Email verification and PDPA 2010 / Terms of Service consent timestamps.
+  emailVerifiedAt   DateTime?
+  termsAcceptedAt   DateTime?
+  privacyAcceptedAt DateTime?
+
   ownedProperties                  Property[]                @relation("LandlordProperties")
   tenancies                        Tenancy[]                 @relation("TenantTenancies")
   sentMessages                     Message[]                 @relation("SentMessages")
@@ -63,8 +68,9 @@ model User {
   deletedUsers      User[]     @relation("DeletedUsers")
   auditLogsAuthored AuditLog[] @relation("AuditLogActor")
 
-  notifications       Notification[]
-  passwordResetTokens PasswordResetToken[]
+  notifications           Notification[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
 
   @@index([role, deletedAt])
   @@index([deletedAt, isSuspended, createdAt])
@@ -777,6 +783,20 @@ model PasswordResetToken {
   // A DB leak therefore yields nothing exploitable: an attacker would need to
   // pre-image the hash, which is computationally infeasible. The field is still
   // @unique because identical hashes would indicate a hash collision (one in 2^256).
+  token     String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ─── EMAIL VERIFICATION TOKEN ─────────────────────────────────────────────────
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
   token     String    @unique
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)

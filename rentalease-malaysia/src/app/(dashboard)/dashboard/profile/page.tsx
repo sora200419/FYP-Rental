@@ -6,6 +6,7 @@ import ProfileForm from '@/components/ui/ProfileForm';
 import LanguageSwitcher from '@/components/ui/LanguageSwitcher';
 import LandlordPaymentDetailsForm from '@/components/ui/LandlordPaymentDetailsForm';
 import ChangePasswordForm from '@/components/ui/ChangePasswordForm';
+import EmailVerificationBanner from '@/components/ui/EmailVerificationBanner';
 import { duitNowQrFileHref } from '@/lib/privateFiles';
 import { localeFor, t, tc, toLanguage } from '@/lib/i18n';
 
@@ -21,6 +22,7 @@ export default async function ProfilePage() {
       id: true,
       name: true,
       email: true,
+      emailVerifiedAt: true,
       phone: true,
       icNumber: true,
       isVerified: true,
@@ -61,6 +63,7 @@ export default async function ProfilePage() {
     });
 
   const isVerified = user.isVerified;
+  const emailVerified = Boolean(user.emailVerifiedAt);
   const roleLabel =
     user.role === 'LANDLORD'
       ? t('role_LANDLORD', lang)
@@ -123,6 +126,15 @@ export default async function ProfilePage() {
                   {t('profile_resubmit', lang)}
                 </a>
               )}
+            </div>
+          </div>
+          <div className="col-span-2 border-t border-white/10 pt-3">
+            <p className="text-white/40">{t('email_status_label', lang)}</p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-3">
+              <span className={`font-medium ${emailVerified ? 'text-[#4ade80]' : 'text-[#E8B84B]'}`}>
+                {emailVerified ? t('email_status_verified', lang) : t('email_status_unverified', lang)}
+              </span>
+              {!emailVerified && <EmailVerificationBanner compact />}
             </div>
           </div>
         </div>

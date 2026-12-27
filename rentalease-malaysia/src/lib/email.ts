@@ -405,3 +405,26 @@ export async function sendStampDutyDeadlineEmail(
     ),
   );
 }
+
+export async function sendEmailVerificationEmail(
+  to: string,
+  name: string,
+  verifyUrl: string,
+  role: 'LANDLORD' | 'TENANT',
+) {
+  const roleLabel = role === 'LANDLORD' ? 'landlord' : 'tenant';
+  await send(
+    to,
+    'Verify your RentalEase Malaysia email address',
+    base(
+      'Verify Your Email Address',
+      p(`Hi ${h(name)},`) +
+        p(
+          `Welcome to RentalEase Malaysia! Please confirm your email address to activate notifications, rent reminders, and password recovery for your ${roleLabel} account.`,
+        ) +
+        p('This verification link expires in <strong>24 hours</strong>. If you did not create this account, you can safely ignore this email.'),
+      { label: 'Verify Email Address', url: verifyUrl },
+    ),
+  );
+}
+

@@ -178,6 +178,22 @@ export const passwordChangeRateLimit = new Ratelimit({
   analytics: true,
 });
 
+// Email verification resend: 3 requests per user/email per 15 minutes.
+export const emailVerificationResendRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(3, '15 m'),
+  prefix: 'rl:verify-email:resend',
+  analytics: true,
+});
+
+// Email verification endpoints per IP: 10 requests per 15 minutes.
+export const emailVerificationIpRateLimit = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(10, '15 m'),
+  prefix: 'rl:verify-email:ip',
+  analytics: true,
+});
+
 /**
  * Helper: try to enforce a rate limit and return whether the request should
  * proceed. Swallows Redis outages (logs them) and returns true so we don't
