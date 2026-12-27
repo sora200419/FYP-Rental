@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { useT } from '@/components/providers/LanguageProvider';
+import { setLanguageCookie } from '@/lib/langCookie';
 import type { Language } from '@/lib/i18n';
 
 // Saves the display language to the profile. The session re-reads it on the
@@ -26,6 +27,7 @@ export default function LanguageSwitcher() {
         body: JSON.stringify({ language: next }),
       });
       if (!res.ok) throw new Error();
+      setLanguageCookie(next);
       await update({ language: next });
       router.refresh();
     } catch {

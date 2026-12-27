@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import Link from 'next/link';
+import * as Sentry from '@sentry/nextjs';
 
 /*
  * Generic error boundary for the application. Next.js automatically uses
@@ -15,9 +16,8 @@ import Link from 'next/link';
  * lets them reference it in a support request without exposing the raw
  * error message, which might contain sensitive details like stack traces.
  *
- * The original error is also logged to the browser console. In production
- * this would normally be replaced by a call to an error-tracking service
- * like Sentry, but for an FYP context the console is sufficient.
+ * Uncaught errors are forwarded to Sentry when SENTRY_DSN / NEXT_PUBLIC_SENTRY_DSN
+ * is configured (PDPA-scrubbed) and logged to the browser console.
  */
 export default function ErrorPage({
   error,
@@ -29,6 +29,7 @@ export default function ErrorPage({
   // Log the full error object to the console on mount so we have the stack
   // trace available for debugging even though the user only sees the digest.
   useEffect(() => {
+    Sentry.captureException(error);
     console.error('Page error boundary caught:', error);
   }, [error]);
 

@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AgreementPreferences } from '@prisma/client';
+import { useT } from '@/components/providers/LanguageProvider';
 import { type WizardFormData, DEFAULT_FORM, getInitialWizardStep } from './WizardTypes';
 import { Step1HouseRules } from './Step1HouseRules';
 import { Step2Utilities } from './Step2Utilities';
@@ -84,6 +85,7 @@ const STEP_TITLES = [
 ];
 
 export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: WizardContainerProps) {
+  const { t } = useT();
   const router = useRouter();
   const [step, setStep] = useState(() => getInitialWizardStep(existingPreferences?.completedSteps));
   const currentStep = step + 1;
@@ -322,7 +324,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
           disabled={step === 0 || saving}
           className="px-5 py-2.5 border border-white/10 text-white/70 rounded-lg text-sm font-semibold hover:bg-white/5 transition-colors disabled:opacity-40"
         >
-          ← Back
+          {t('wizard_back')}
         </button>
 
         {step < 5 ? (
@@ -335,10 +337,10 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
             {saving ? (
               <>
                 <span className="w-4 h-4 border-2 border-[#1C2740]/30 border-t-[#1C2740] rounded-full animate-spin" />
-                Saving…
+                {t('wizard_saving')}
               </>
             ) : (
-              'Next →'
+              t('wizard_next')
             )}
           </button>
         ) : (
@@ -349,7 +351,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
               disabled={saving}
               className="px-4 py-2.5 border border-[rgba(196,154,60,0.3)] text-[#C49A3C] hover:bg-[rgba(196,154,60,0.08)] rounded-lg text-sm font-semibold transition-colors disabled:opacity-60"
             >
-              {saving ? 'Saving…' : 'Save Preferences'}
+              {saving ? t('wizard_saving') : t('wizard_save_preferences')}
             </button>
             <button
               type="button"
@@ -360,10 +362,10 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
               {saving ? (
                 <>
                   <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Saving…
+                  {t('wizard_saving')}
                 </>
               ) : (
-                'Complete & Generate Agreement'
+                t('wizard_finish')
               )}
             </button>
           </div>

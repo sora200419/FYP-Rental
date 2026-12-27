@@ -7,6 +7,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { passwordSchema, PASSWORD_MIN_LENGTH } from '@/lib/passwordPolicy';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
+import PublicLanguageToggle from '@/components/ui/PublicLanguageToggle';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 
 const schema = z.object({
@@ -19,6 +21,7 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 function ResetPasswordForm() {
+  const { t } = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [token] = useState<string>(() => searchParams.get('token')?.trim() ?? '');
@@ -74,13 +77,13 @@ function ResetPasswordForm() {
     <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-5">
       <PasswordInput
         registration={register('password')}
-        label="New Password"
+        label={t('auth_new_password')}
         placeholder={`Min. ${PASSWORD_MIN_LENGTH} characters`}
         error={errors.password?.message}
       />
       <PasswordInput
         registration={register('confirm')}
-        label="Confirm New Password"
+        label={t('auth_confirm_new_password')}
         placeholder="Re-enter your new password"
         error={errors.confirm?.message}
       />
@@ -104,13 +107,14 @@ function ResetPasswordForm() {
         disabled={isLoading}
         className="w-full rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] py-2.5 text-sm font-bold text-[#1C2740] transition-opacity disabled:opacity-50 hover:opacity-90"
       >
-        {isLoading ? 'Resetting…' : 'Reset Password'}
+        {isLoading ? t('auth_resetting') : t('auth_reset_btn')}
       </button>
     </form>
   );
 }
 
 export default function ResetPasswordPage() {
+  const { t, lang } = useT();
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#0f172a] flex items-center justify-center px-4 py-12">
       {/* Decorative gold rings — top right */}
@@ -125,6 +129,9 @@ export default function ResetPasswordPage() {
 
       {/* Glass card */}
       <div className="relative z-10 w-full max-w-sm rounded-2xl border border-[rgba(196,154,60,0.25)] bg-[rgba(28,39,64,0.75)] p-8 shadow-2xl backdrop-blur-md">
+        <div className="mb-4 flex justify-end">
+          <PublicLanguageToggle lang={lang} />
+        </div>
         {/* Logo */}
         <div className="mb-8 text-center">
           <Link href="/" className="inline-block group">
@@ -134,8 +141,8 @@ export default function ResetPasswordPage() {
           </Link>
         </div>
 
-        <h2 className="text-2xl font-bold text-white mb-1">Set new password</h2>
-        <p className="text-sm text-white/50 mb-8">Choose a new password for your account.</p>
+        <h2 className="text-2xl font-bold text-white mb-1">{t('auth_set_new_title')}</h2>
+        <p className="text-sm text-white/50 mb-8">{t('auth_set_new_desc')}</p>
 
         <Suspense fallback={
           <div className="space-y-5 animate-pulse">
@@ -149,12 +156,12 @@ export default function ResetPasswordPage() {
 
         <p className="text-center text-sm text-white/50 mt-6">
           <Link href="/login" className="text-[#C49A3C] hover:text-[#E8B84B] transition-colors font-medium">
-            Back to sign in
+            {t('auth_back_sign_in')}
           </Link>
         </p>
         <p className="mt-3 text-center text-xs text-white/35">
           <Link href="/" className="hover:text-[#C49A3C] transition-colors">
-            &larr; Back to Home
+            {t('auth_back_home')}
           </Link>
         </p>
       </div>

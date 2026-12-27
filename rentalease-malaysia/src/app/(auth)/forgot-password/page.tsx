@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { useT } from '@/components/providers/LanguageProvider';
+import PublicLanguageToggle from '@/components/ui/PublicLanguageToggle';
 
 const schema = z.object({
   email: z.string().email('Enter a valid email address'),
@@ -12,6 +14,7 @@ const schema = z.object({
 type FormData = z.infer<typeof schema>;
 
 export default function ForgotPasswordPage() {
+  const { t, lang } = useT();
   const [submitted, setSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -60,6 +63,9 @@ export default function ForgotPasswordPage() {
 
       {/* Glass card */}
       <div className="relative z-10 w-full max-w-sm rounded-2xl border border-[rgba(196,154,60,0.25)] bg-[rgba(28,39,64,0.75)] p-8 shadow-2xl backdrop-blur-md">
+        <div className="mb-4 flex justify-end">
+          <PublicLanguageToggle lang={lang} />
+        </div>
         {/* Logo */}
         <div className="mb-8 text-center">
           <Link href="/" className="inline-block group">
@@ -69,9 +75,9 @@ export default function ForgotPasswordPage() {
           </Link>
         </div>
 
-        <h2 className="text-2xl font-bold text-white mb-1">Reset password</h2>
+        <h2 className="text-2xl font-bold text-white mb-1">{t('auth_reset_title')}</h2>
         <p className="text-sm text-white/50 mb-8">
-          Enter your account email and we will email you a reset link.
+          {t('auth_reset_desc')}
         </p>
 
         {submitted ? (
@@ -83,7 +89,7 @@ export default function ForgotPasswordPage() {
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
             <div>
               <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.1em] text-white/40">
-                Email Address
+                {t('auth_email')}
               </label>
               <input
                 {...register('email')}
@@ -110,20 +116,20 @@ export default function ForgotPasswordPage() {
               disabled={isLoading}
               className="w-full rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] py-2.5 text-sm font-bold text-[#1C2740] transition-opacity disabled:opacity-50 hover:opacity-90"
             >
-              {isLoading ? 'Sending…' : 'Send Reset Link'}
+              {isLoading ? t('auth_sending') : t('auth_send_reset')}
             </button>
           </form>
         )}
 
         <p className="text-center text-sm text-white/50 mt-6">
-          Remember your password?{' '}
+          {t('auth_remember_password')}{' '}
           <Link href="/login" className="text-[#C49A3C] hover:text-[#E8B84B] transition-colors font-medium">
-            Sign in
+            {t('auth_sign_in')}
           </Link>
         </p>
         <p className="mt-3 text-center text-xs text-white/35">
           <Link href="/" className="hover:text-[#C49A3C] transition-colors">
-            &larr; Back to Home
+            {t('auth_back_home')}
           </Link>
         </p>
       </div>

@@ -20,16 +20,18 @@ If your provider gives you a pooled connection string (pgBouncer), use the direc
 | PostgreSQL | `DATABASE_URL` | Migrations live in `prisma/migrations` |
 | NextAuth | `NEXTAUTH_SECRET`, `NEXTAUTH_URL` | `NEXTAUTH_URL` must be the public URL; email links are built from it |
 | Anthropic | `ANTHROPIC_API_KEY` | Model `claude-haiku-5-5` (set in `src/lib/ai.ts`). Create the key in the Claude Console and set a monthly spend limit |
-| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**`. KYC, DuitNow QR, signature/payment/deposit/refund proofs, LHDN stamp certificates, and condition report photos all use `authenticated` private storage served via `/api/files/*` |
+| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | `next.config.ts` limits `next/image` to `res.cloudinary.com/<cloud name>/**`. KYC, DuitNow QR, signature/payment/deposit/refund proofs, LHDN stamp certificates, condition photos, maintenance photos, and chat attachments all use `authenticated` private storage served via `/api/files/*` |
 | Upstash Redis | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Rate limiting and distributed lock for blockchain nonce serialization |
 | Resend | `RESEND_API_KEY`, `EMAIL_FROM` | Verify the sender domain. Resend's default test sender only delivers to your own address |
 | Email verification (optional) | `REQUIRE_EMAIL_VERIFICATION` | Set `"true"` once Resend domain verification is active to block unverified non-admin sign-ins. Default `"false"` keeps onboarding usable with a dashboard verification banner |
+| Sentry (optional) | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | Enables PDPA-scrubbed error tracking (`src/lib/observability.ts`) and optional build-time source maps. Leave unset to disable cleanly |
 | Admin bootstrap | `ADMIN_EMAIL`, `ADMIN_PASSWORD` (12+ characters), `ADMIN_NAME` (optional) | Created via `npm run deploy:migrate` or `npm run admin:bootstrap`. If a non-admin account already uses `ADMIN_EMAIL` it is left alone; pick another email |
 | Sepolia (optional) | `BLOCKCHAIN_PRIVATE_KEY`, `SEPOLIA_RPC_URL` | Dedicated wallet with test ETH only. If unset, anchoring is skipped and logged |
 
-## 3. Health check & CI
+## 3. Health check, E2E & CI
 
-- **`GET /api/health`** (excluded from NextAuth proxy middleware in `src/proxy.ts`): probes PostgreSQL with `SELECT 1` and returns `200 ok` or `503 degraded` along with boolean-only integration configuration flags (`Cache-Control: no-store`). Never exposes secrets or raw error strings.
+- **`GET /api/health`** (excluded from NextAuth proxy middleware in `src/proxy.ts`): probes PostgreSQL with `SELECT 1` and returns `200 ok` or `503 degraded` along with boolean-only integration configuration flags (including `sentryConfigured`) and `Cache-Control: no-store`. Never exposes secrets or raw error strings.
+- **Playwright E2E** (`npm run test:e2e`): verifies DB-free core flows (landing EN/BM cookie persistence, Stamp Duty calculator, `/privacy` & `/terms`, SEO routes, `/verify` Web Crypto SHA-256, auth redirects, `/login` BM toggle, `/register` consent validation). Optionally set `E2E_LANDLORD_EMAIL` and `E2E_LANDLORD_PASSWORD` to include the authenticated landlord smoke test.
 - **GitHub Actions CI** (`.github/workflows/ci.yml`): uses Node 24-native actions (`actions/checkout@v7`, `actions/setup-node@v7`) to run `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, and `npm run build` on every push and PR to `main`.
 
 ## 4. Cron

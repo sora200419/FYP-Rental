@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import StampDutyCalculator from '@/components/ui/StampDutyCalculator';
+import PublicLanguageToggle from '@/components/ui/PublicLanguageToggle';
 import type { Language } from '@/lib/i18n';
 
 interface Props {
@@ -196,22 +197,7 @@ export default function LandingPageClient({
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
-            <div className="inline-flex rounded-lg border border-white/10 bg-[#1C2740] p-0.5 text-xs font-semibold">
-              {(['en', 'ms'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => setLang(code)}
-                  className={`rounded-md px-2.5 py-1 transition-colors ${
-                    lang === code
-                      ? 'bg-[rgba(196,154,60,0.2)] text-[#E8B84B]'
-                      : 'text-white/55 hover:text-white'
-                  }`}
-                >
-                  {code === 'en' ? 'EN' : 'BM'}
-                </button>
-              ))}
-            </div>
+            <PublicLanguageToggle lang={lang} onChange={setLang} />
 
             {isAuthenticated ? (
               <Link

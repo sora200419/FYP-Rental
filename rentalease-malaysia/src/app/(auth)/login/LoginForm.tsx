@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { useT } from '@/components/providers/LanguageProvider';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 
 const loginSchema = z.object({
@@ -17,6 +18,7 @@ const loginSchema = z.object({
 type LoginFormData = z.infer<typeof loginSchema>;
 
 export default function LoginForm() {
+  const { t } = useT();
   const router = useRouter();
   const searchParams = useSearchParams();
   const justRegistered = searchParams.get('registered') === 'true';
@@ -139,7 +141,7 @@ export default function LoginForm() {
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div>
           <label className="mb-1.5 block text-xs font-semibold uppercase tracking-[0.1em] text-white/40">
-            Email Address
+            {t('auth_email')}
           </label>
           <input
             {...register('email')}
@@ -153,13 +155,13 @@ export default function LoginForm() {
         <div>
           <PasswordInput
             registration={register('password')}
-            label="Password"
-            placeholder="Your password"
+            label={t('auth_password')}
+            placeholder={t('auth_password_placeholder')}
             error={errors.password?.message}
           />
           <div className="mt-1.5 text-right">
             <Link href="/forgot-password" className="text-xs text-[#C49A3C] hover:text-[#E8B84B] transition-colors">
-              Forgot password?
+              {t('auth_forgot_password')}
             </Link>
           </div>
         </div>
@@ -195,7 +197,7 @@ export default function LoginForm() {
           disabled={isLoading}
           className="w-full rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] py-2.5 text-sm font-bold text-[#1C2740] transition-opacity disabled:opacity-50 hover:opacity-90"
         >
-          {isLoading ? 'Signing in…' : 'Sign In'}
+          {isLoading ? t('auth_signing_in') : t('auth_sign_in')}
         </button>
       </form>
     </>

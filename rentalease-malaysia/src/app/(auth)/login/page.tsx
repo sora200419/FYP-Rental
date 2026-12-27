@@ -1,8 +1,12 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import { redirect } from 'next/navigation';
 import { authOptions } from '@/lib/auth';
+import { t } from '@/lib/i18n';
+import { LANG_COOKIE_NAME, resolveRequestLanguage } from '@/lib/langCookie';
+import PublicLanguageToggle from '@/components/ui/PublicLanguageToggle';
 import LoginForm from './LoginForm';
 
 const FEATURES = [
@@ -43,10 +47,14 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ reason?: string }>;
 }) {
-  const params = await searchParams;
+  const [params, session, cookieStore] = await Promise.all([
+    searchParams,
+    getServerSession(authOptions),
+    cookies(),
+  ]);
   const isSuspended = params.reason === 'suspended';
+  const initialLang = resolveRequestLanguage(null, cookieStore.get(LANG_COOKIE_NAME)?.value);
 
-  const session = await getServerSession(authOptions);
   if (session?.user && !session.user.isSuspended && !isSuspended) {
     redirect('/dashboard');
   }
@@ -76,7 +84,7 @@ export default async function LoginPage({
             <p className="mt-1 text-[10px] uppercase tracking-widest text-white/25">Malaysia</p>
           </Link>
           <Link href="/" className="text-xs text-white/45 hover:text-[#C49A3C] transition-colors">
-            &larr; Back to Home
+            {t('auth_back_home', initialLang)}
           </Link>
         </div>
 
@@ -122,6 +130,10 @@ export default async function LoginPage({
 
         {/* Glass card */}
         <div className="relative z-10 w-full max-w-sm rounded-2xl border border-[rgba(196,154,60,0.25)] bg-[rgba(28,39,64,0.75)] p-8 shadow-2xl backdrop-blur-md">
+          <div className="mb-4 flex justify-end">
+            <PublicLanguageToggle lang={initialLang} />
+          </div>
+
           {/* Logo (shown on mobile; desktop uses left panel) */}
           <div className="mb-8 text-center lg:hidden">
             <Link href="/" className="inline-block group">
@@ -135,8 +147,8 @@ export default async function LoginPage({
 
           {/* Desktop form heading (replaces logo on large screens) */}
           <div className="mb-8 hidden lg:block">
-            <h2 className="font-serif text-2xl font-bold text-white">Welcome back</h2>
-            <p className="mt-1 text-sm text-white/40">Sign in to your account to continue.</p>
+            <h2 className="font-serif text-2xl font-bold text-white">{t('auth_welcome_back', initialLang)}</h2>
+            <p className="mt-1 text-sm text-white/40">{t('auth_sign_in_sub', initialLang)}</p>
           </div>
 
           {isSuspended && (
@@ -158,14 +170,14 @@ export default async function LoginPage({
           </Suspense>
 
           <p className="mt-6 text-center text-sm text-white/40">
-            Don&apos;t have an account?{' '}
+            {t('auth_no_account', initialLang)}{' '}
             <Link href="/register" className="text-[#C49A3C] hover:text-[#E8B84B] transition-colors">
-              Create one
+              {t('auth_create_one', initialLang)}
             </Link>
           </p>
           <p className="mt-3 text-center text-xs text-white/35">
             <Link href="/" className="hover:text-[#C49A3C] transition-colors">
-              &larr; Back to Home
+              {t('auth_back_home', initialLang)}
             </Link>
           </p>
         </div>

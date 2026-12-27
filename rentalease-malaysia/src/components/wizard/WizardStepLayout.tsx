@@ -1,5 +1,7 @@
 'use client';
 
+import { useT } from '@/components/providers/LanguageProvider';
+
 // Shared layout wrapper for each wizard step — heading, description, children.
 
 interface WizardStepLayoutProps {
@@ -10,11 +12,12 @@ interface WizardStepLayoutProps {
 }
 
 export function WizardStepLayout({ step, title, description, children }: WizardStepLayoutProps) {
+  const { t } = useT();
   return (
     <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-6">
       <div className="mb-6">
         <p className="text-xs font-semibold text-[#C49A3C] uppercase tracking-wider mb-1">
-          Step {step} of 6
+          {t('wizard_step_of', { step })}
         </p>
         <h2 className="text-xl font-bold text-white">{title}</h2>
         <p className="text-sm text-white/50 mt-1">{description}</p>

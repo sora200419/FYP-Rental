@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { passwordSchema, PASSWORD_MIN_LENGTH } from '@/lib/passwordPolicy';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { useT } from '@/components/providers/LanguageProvider';
+import PublicLanguageToggle from '@/components/ui/PublicLanguageToggle';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { formatMalaysianIcInput, isValidMalaysianIc } from '@/lib/icRedaction';
 
@@ -38,6 +40,7 @@ const INPUT = 'w-full rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5
 const LABEL = 'mb-1.5 block text-xs font-semibold uppercase tracking-[0.1em] text-white/40';
 
 export default function RegisterPage() {
+  const { t, lang } = useT();
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -96,6 +99,9 @@ export default function RegisterPage() {
 
       {/* Glass card */}
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-[rgba(196,154,60,0.25)] bg-[rgba(28,39,64,0.75)] p-8 shadow-2xl backdrop-blur-md">
+        <div className="mb-4 flex justify-end">
+          <PublicLanguageToggle lang={lang} />
+        </div>
         {/* Logo */}
         <div className="mb-8 text-center">
           <Link href="/" className="inline-block group">
@@ -109,7 +115,7 @@ export default function RegisterPage() {
 
         <form onSubmit={(e) => void handleSubmit(onSubmit)(e)} className="space-y-4">
           <div>
-            <label className={LABEL}>Full Name</label>
+            <label className={LABEL}>{t('auth_full_name')}</label>
             <input
               {...register('name')}
               type="text"
@@ -120,7 +126,7 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className={LABEL}>Email Address</label>
+            <label className={LABEL}>{t('auth_email')}</label>
             <input
               {...register('email')}
               type="email"
@@ -131,7 +137,7 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className={LABEL}>Phone Number</label>
+            <label className={LABEL}>{t('auth_phone')}</label>
             <input
               {...register('phone')}
               type="tel"
@@ -143,7 +149,7 @@ export default function RegisterPage() {
 
           <div>
             <label className={LABEL}>
-              Malaysian IC Number <span className="text-[#f87171]">*</span>
+              {t('auth_ic_number')} <span className="text-[#f87171]">*</span>
             </label>
             {(() => {
               const { ref: icRef, onChange: icRhfOnChange, ...icRest } = register('icNumber');
@@ -171,31 +177,31 @@ export default function RegisterPage() {
             {errors.icNumber ? (
               <p className="mt-1 text-xs text-[#f87171]">{errors.icNumber.message}</p>
             ) : (
-              <p className="mt-1 text-xs text-white/25">Format: YYMMDD-SS-NNNN (dashes auto-added)</p>
+              <p className="mt-1 text-xs text-white/25">{t('auth_ic_hint')}</p>
             )}
           </div>
 
           <PasswordInput
             registration={register('password')}
-            label="Password"
+            label={t('auth_password')}
             placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
             error={errors.password?.message}
           />
           <PasswordInput
             registration={register('confirmPassword')}
-            label="Confirm Password"
+            label={t('auth_confirm_password')}
             placeholder="Re-enter your password"
             error={errors.confirmPassword?.message}
           />
 
           <div>
-            <label className={LABEL}>I am a…</label>
+            <label className={LABEL}>{t('auth_role_prompt')}</label>
             <div className="grid grid-cols-2 gap-3">
               {(['TENANT', 'LANDLORD'] as const).map((r) => (
                 <label key={r} className="relative flex cursor-pointer">
                   <input {...register('role')} type="radio" value={r} className="sr-only peer" />
                   <div className="w-full text-center py-2.5 rounded-lg border border-white/10 bg-white/5 text-sm font-medium text-white/40 peer-checked:border-[rgba(196,154,60,0.5)] peer-checked:text-[#C49A3C] peer-checked:bg-[rgba(196,154,60,0.08)] transition-all">
-                    {r === 'TENANT' ? 'Tenant' : 'Landlord'}
+                    {r === 'TENANT' ? t('auth_role_tenant') : t('auth_role_landlord')}
                   </div>
                 </label>
               ))}
@@ -210,15 +216,15 @@ export default function RegisterPage() {
                 className="mt-0.5 h-4 w-4 shrink-0 rounded border-white/25 bg-white/5 accent-[#C49A3C]"
               />
               <span>
-                I agree to the{' '}
+                {t('auth_terms_prefix')}
                 <Link href="/terms" target="_blank" className="text-[#E8B84B] underline hover:opacity-80">
-                  Terms of Service
-                </Link>{' '}
-                and{' '}
-                <Link href="/privacy" target="_blank" className="text-[#E8B84B] underline hover:opacity-80">
-                  Privacy Policy (PDPA 2010)
+                  {t('auth_terms_link')}
                 </Link>
-                , and acknowledge that non-IC tenancy details are processed by AI for draft generation (MyKad numbers are redacted automatically).
+                {t('auth_and')}
+                <Link href="/privacy" target="_blank" className="text-[#E8B84B] underline hover:opacity-80">
+                  {t('auth_privacy_link')}
+                </Link>
+                {t('auth_terms_suffix')}
               </span>
             </label>
             {errors.acceptedTerms && (
@@ -240,19 +246,19 @@ export default function RegisterPage() {
             disabled={isLoading}
             className="w-full rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] py-2.5 text-sm font-bold text-[#1C2740] transition-opacity disabled:opacity-50 hover:opacity-90"
           >
-            {isLoading ? 'Creating account…' : 'Create Account'}
+            {isLoading ? t('auth_creating_account') : t('auth_create_account')}
           </button>
         </form>
 
         <p className="mt-6 text-center text-sm text-white/40">
-          Already have an account?{' '}
+          {t('auth_already_have_account')}{' '}
           <Link href="/login" className="text-[#C49A3C] hover:text-[#E8B84B] transition-colors">
-            Sign in
+            {t('auth_sign_in')}
           </Link>
         </p>
         <p className="mt-3 text-center text-xs text-white/35">
           <Link href="/" className="hover:text-[#C49A3C] transition-colors">
-            &larr; Back to Home
+            {t('auth_back_home')}
           </Link>
         </p>
       </div>

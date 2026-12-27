@@ -1,6 +1,7 @@
+import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { toLanguage } from '@/lib/i18n';
+import { LANG_COOKIE_NAME, resolveRequestLanguage } from '@/lib/langCookie';
 import PublicVerifyClient from '@/components/verify/PublicVerifyClient';
 
 export const dynamic = 'force-dynamic';
@@ -10,11 +11,15 @@ export default async function PublicVerifyPage({
 }: {
   searchParams: Promise<{ tx?: string; hash?: string; q?: string }>;
 }) {
-  const [session, params] = await Promise.all([
+  const [session, params, cookieStore] = await Promise.all([
     getServerSession(authOptions),
     searchParams,
+    cookies(),
   ]);
-  const initialLang = toLanguage(session?.user?.language);
+  const initialLang = resolveRequestLanguage(
+    session?.user?.language,
+    cookieStore.get(LANG_COOKIE_NAME)?.value,
+  );
   const initialQuery = (params.tx ?? params.hash ?? params.q ?? '').trim();
 
   return (

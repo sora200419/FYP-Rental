@@ -52,6 +52,9 @@ export async function GET() {
           process.env.SEPOLIA_RPC_URL && process.env.BLOCKCHAIN_PRIVATE_KEY,
         ),
         cronSecretConfigured: Boolean(process.env.CRON_SECRET),
+        sentryConfigured: Boolean(
+          process.env.SENTRY_DSN || process.env.NEXT_PUBLIC_SENTRY_DSN,
+        ),
       },
     },
     {

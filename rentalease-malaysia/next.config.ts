@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next';
+import { withSentryConfig } from '@sentry/nextjs/config';
 
 // Scope next/image to our specific Cloudinary account. Leaving the pathname
 // unscoped would render any res.cloudinary.com URL — broadening the
@@ -9,6 +10,22 @@ import type { NextConfig } from 'next';
 const cloudinaryCloud = process.env.CLOUDINARY_CLOUD_NAME;
 const cloudinaryPathname = cloudinaryCloud ? `/${cloudinaryCloud}/**` : '/**';
 
+function resolveSentryOrigin(): string | null {
+  const raw = process.env.NEXT_PUBLIC_SENTRY_DSN?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+const sentryOrigin = resolveSentryOrigin();
+const connectSrc = sentryOrigin
+  ? `connect-src 'self' https://res.cloudinary.com ${sentryOrigin};`
+  : "connect-src 'self' https://res.cloudinary.com;";
+
 const isDev = process.env.NODE_ENV !== 'production';
 const contentSecurityPolicy = [
   "default-src 'self';",
@@ -17,7 +34,7 @@ const contentSecurityPolicy = [
   "font-src 'self' https://fonts.gstatic.com data:;",
   "img-src 'self' https://res.cloudinary.com blob: data:;",
   "media-src 'self' blob:;",
-  "connect-src 'self' https://res.cloudinary.com;",
+  connectSrc,
   "frame-ancestors 'none';",
   "base-uri 'self';",
   "form-action 'self';",
@@ -66,4 +83,12 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default process.env.SENTRY_AUTH_TOKEN
+  ? withSentryConfig(nextConfig, {
+      org: process.env.SENTRY_ORG,
+      project: process.env.SENTRY_PROJECT,
+      authToken: process.env.SENTRY_AUTH_TOKEN,
+      silent: true,
+      telemetry: false,
+    })
+  : nextConfig;
