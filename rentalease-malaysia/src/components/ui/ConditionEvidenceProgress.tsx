@@ -1,5 +1,7 @@
 'use client';
 
+import { useT } from '@/components/providers/LanguageProvider';
+
 interface Props {
   reportType: 'MOVE_IN' | 'MOVE_OUT' | 'INSPECTION';
   photoCount: number;
@@ -15,6 +17,7 @@ export default function ConditionEvidenceProgress({
   photoCount,
   checklistCount,
 }: Props) {
+  const { t } = useT();
   const isStrict = reportType !== 'INSPECTION';
   const minPhotos = isStrict ? MOVE_IN_OUT_MIN_PHOTOS : INSPECTION_MIN_PHOTOS;
   const minChecklist = isStrict ? MOVE_IN_OUT_MIN_CHECKLIST : 0;
@@ -31,11 +34,11 @@ export default function ConditionEvidenceProgress({
       {/* Photos progress */}
       <div>
         <div className="flex justify-between items-center mb-1">
-          <span className="text-xs font-medium text-white/60">Photos</span>
+          <span className="text-xs font-medium text-white/60">{t('cond_prog_photos_label')}</span>
           <span
             className={`text-xs font-semibold ${photoMet ? 'text-[#4ade80]' : 'text-[#E8B84B]'}`}
           >
-            {photoCount} / {minPhotos} minimum
+            {t('cond_prog_photos_meta', { count: photoCount, min: minPhotos })}
           </span>
         </div>
         <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
@@ -51,12 +54,12 @@ export default function ConditionEvidenceProgress({
         <div>
           <div className="flex justify-between items-center mb-1">
             <span className="text-xs font-medium text-white/60">
-              Evidence areas
+              {t('cond_prog_areas_label')}
             </span>
             <span
               className={`text-xs font-semibold ${checklistMet ? 'text-[#4ade80]' : 'text-[#E8B84B]'}`}
             >
-              {checklistCount} / {minChecklist} required
+              {t('cond_prog_areas_meta', { count: checklistCount, min: minChecklist })}
             </span>
           </div>
           <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">

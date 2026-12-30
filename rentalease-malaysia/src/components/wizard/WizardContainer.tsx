@@ -75,14 +75,14 @@ function buildInitialForm(tenancyId: string, prefs: AgreementPreferences | null)
   };
 }
 
-const STEP_TITLES = [
-  'House Rules & Occupancy',
-  'Utilities & Services',
-  'Financial Terms',
-  'Maintenance & Repairs',
-  'Ending the Tenancy',
-  'Deposit Handling',
-];
+const STEP_LABEL_KEYS = [
+  'wiz_step1_short',
+  'wiz_step2_short',
+  'wiz_step3_short',
+  'wiz_step4_short',
+  'wiz_step5_short',
+  'wiz_step6_short',
+] as const;
 
 export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: WizardContainerProps) {
   const { t } = useT();
@@ -156,19 +156,19 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
         });
         if (!res.ok) {
           const data = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(data?.error ?? 'Failed to save preferences');
+          throw new Error(data?.error ?? t('wiz_err_save_prefs'));
         }
         setMaxCompletedSteps((prev) => Math.max(prev, nextCompletedSteps));
         if (isComplete) setHasCompleted(true);
         return true;
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Save failed');
+        setError(err instanceof Error ? err.message : t('wiz_err_save_failed'));
         return false;
       } finally {
         setSaving(false);
       }
     },
-    [buildPayload, currentStep, maxCompletedSteps],
+    [buildPayload, currentStep, maxCompletedSteps, t],
   );
 
   const handleNext = async () => {
@@ -188,7 +188,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
   const handleSaveOnly = async () => {
     const ok = await savePreferences(true, 6);
     if (ok) {
-      setSaveMessage('Preferences saved. You can generate the agreement whenever ready.');
+      setSaveMessage(t('wiz_prefs_saved'));
     }
   };
 
@@ -200,9 +200,9 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
     setError(null);
 
     const messages = [
-      'Sending your policy decisions to the AI…',
-      'Drafting agreement clauses…',
-      'Analysing for red flags…',
+      t('wiz_gen_msg_1'),
+      t('wiz_gen_msg_2'),
+      t('wiz_gen_msg_3'),
     ];
     let msgIdx = 0;
     setLoadingMessage(messages[0]);
@@ -220,14 +220,11 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
       });
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       if (!res.ok || !data) {
-        throw new Error(
-          data?.error ??
-            'Request timed out or server returned an unexpected response. Please try again.',
-        );
+        throw new Error(data?.error ?? t('wiz_err_timeout'));
       }
       router.push(`/dashboard/landlord/tenancies/${tenancyId}/agreement`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Generation failed. Please try again.');
+      setError(err instanceof Error ? err.message : t('wiz_err_gen_failed'));
       setGenerating(false);
     } finally {
       if (intervalRef.current) {
@@ -245,8 +242,8 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
             <div className="absolute inset-0 border-4 border-[rgba(196,154,60,0.2)] rounded-full" />
             <div className="absolute inset-0 border-4 border-[#C49A3C] rounded-full border-t-transparent animate-spin" />
           </div>
-          <h2 className="text-xl font-bold text-white mb-2">Generating your agreement</h2>
-          <p className="text-sm text-white/50 mb-4">This takes about 1 minute.</p>
+          <h2 className="text-xl font-bold text-white mb-2">{t('wiz_gen_title')}</h2>
+          <p className="text-sm text-white/50 mb-4">{t('wiz_gen_sub')}</p>
           <p className="text-sm text-[#C49A3C] font-medium animate-pulse">{loadingMessage}</p>
         </div>
       </div>
@@ -258,7 +255,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
       {/* Progress bar */}
       <div className="mb-8">
         <div className="flex items-center justify-between mb-2">
-          {STEP_TITLES.map((title, i) => {
+          {STEP_LABEL_KEYS.map((labelKey, i) => {
             const stepNum = i + 1;
             const done = stepNum <= step;
             const current = stepNum === currentStep;
@@ -280,7 +277,7 @@ export function WizardContainer({ tenancyId, roomMeta, existingPreferences }: Wi
                   ) : stepNum}
                 </div>
                 <p className={`text-[10px] mt-1 hidden sm:block font-medium ${current ? 'text-[#C49A3C]' : 'text-white/40'}`}>
-                  {title.split(' ')[0]}
+                  {t(labelKey)}
                 </p>
               </div>
             );

@@ -11,6 +11,7 @@ import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { maskIcNumber } from '@/lib/icRedaction';
+import { localeFor, t, toLanguage } from '@/lib/i18n';
 
 export default async function AdminPropertiesPage({
   searchParams,
@@ -19,6 +20,8 @@ export default async function AdminPropertiesPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/login');
+  const lang = toLanguage(session.user.language);
+  const locale = localeFor(lang);
 
   const { tab, page: rawPage } = await searchParams;
   const activeTab = tab === 'verified' ? 'verified' : 'pending';
@@ -56,9 +59,9 @@ export default async function AdminPropertiesPage({
     <div className="max-w-3xl">
       <AdminNav active="properties" />
       <PageHeader
-        eyebrow="Admin"
-        title="Property Verification"
-        description="Review and approve property listings before landlords can invite tenants."
+        eyebrow={t('adm_eyebrow', lang)}
+        title={t('adm_prop_title', lang)}
+        description={t('adm_prop_desc', lang)}
       />
 
       <AdminTabBar
@@ -75,18 +78,27 @@ export default async function AdminPropertiesPage({
             </svg>
           </div>
           <p className="text-white/70 font-semibold">
-            {activeTab === 'pending' ? 'All properties are verified' : 'No verified properties yet'}
+            {activeTab === 'pending' ? t('adm_prop_empty_pending_title', lang) : t('adm_prop_empty_verified_title', lang)}
           </p>
           <p className="text-sm text-white/40 mt-1">
             {activeTab === 'pending'
-              ? 'No pending property approvals.'
-              : 'Approved properties will appear here.'}
+              ? t('adm_prop_empty_pending_desc', lang)
+              : t('adm_prop_empty_verified_desc', lang)}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
           {displayProperties.map((property) => {
             const wasRejected = !!property.rejectedReason;
+            const roomText =
+              property.rooms.length === 1
+                ? t('adm_prop_rooms_one', lang, { count: property.rooms.length })
+                : t('adm_prop_rooms_other', lang, { count: property.rooms.length });
+            const listedDate = new Date(property.createdAt).toLocaleDateString(locale, {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
             return (
               <div
                 key={property.id}
@@ -109,7 +121,7 @@ export default async function AdminPropertiesPage({
                       </span>
                       {wasRejected && activeTab === 'pending' && (
                         <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[rgba(248,113,113,0.12)] text-[#f87171]">
-                          Previously rejected
+                          {t('adm_prop_prev_rejected', lang)}
                         </span>
                       )}
                     </div>
@@ -117,21 +129,18 @@ export default async function AdminPropertiesPage({
                       {property.city}, {property.state} {property.postcode}
                     </p>
                     <p className="text-xs text-white/40 mt-1">
-                      {property.rooms.length} room{property.rooms.length !== 1 ? 's' : ''} &middot; Listed{' '}
-                      {new Date(property.createdAt).toLocaleDateString('en-MY', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
+                      {roomText} &middot; {t('adm_prop_listed', lang, { date: listedDate })}
                     </p>
 
                     <div className="mt-2 pt-2 border-t border-[rgba(196,154,60,0.12)]">
                       <p className="text-xs text-white/60 font-medium">
-                        Landlord: {property.landlord.name}
+                        {t('adm_prop_landlord', lang, { name: property.landlord.name })}
                       </p>
                       <p className="text-xs text-white/40">{property.landlord.email}</p>
                       {property.landlord.icNumber && (
-                        <p className="text-xs text-white/40">IC: {maskIcNumber(property.landlord.icNumber)}</p>
+                        <p className="text-xs text-white/40">
+                          {t('adm_prop_ic', lang, { ic: maskIcNumber(property.landlord.icNumber) })}
+                        </p>
                       )}
                       <span
                         className={`inline-block text-xs font-medium px-2 py-0.5 rounded-full mt-1 ${
@@ -140,13 +149,13 @@ export default async function AdminPropertiesPage({
                             : 'bg-[rgba(250,204,21,0.12)] text-[#facc15]'
                         }`}
                       >
-                        Landlord {property.landlord.isVerified ? 'Identity Verified' : 'Identity Pending'}
+                        {property.landlord.isVerified ? t('adm_prop_kyc_ok', lang) : t('adm_prop_kyc_pending', lang)}
                       </span>
                     </div>
 
                     {wasRejected && activeTab === 'pending' && (
                       <div className="mt-2 bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-lg px-3 py-2">
-                        <p className="text-xs font-semibold text-[#f87171] mb-0.5">Previous rejection reason</p>
+                        <p className="text-xs font-semibold text-[#f87171] mb-0.5">{t('adm_prop_prev_reason', lang)}</p>
                         <p className="text-xs text-[#f87171]">{property.rejectedReason}</p>
                       </div>
                     )}
@@ -157,7 +166,7 @@ export default async function AdminPropertiesPage({
                           <Image
                             key={i}
                             src={photo.imageUrl}
-                            alt={photo.caption ?? `Photo ${i + 2}`}
+                            alt={photo.caption ?? t('adm_prop_photo_alt', lang, { index: i + 2 })}
                             width={64}
                             height={48}
                             className="h-12 w-16 rounded object-cover flex-shrink-0"
@@ -191,7 +200,8 @@ export default async function AdminPropertiesPage({
         page={pagination.page}
         totalPages={pagination.totalPages}
         total={pagination.total}
-        itemLabel="properties"
+        itemLabel={t('adm_prop_items', lang)}
+        lang={lang}
       />
     </div>
   );

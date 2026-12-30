@@ -5,6 +5,7 @@ import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import { WizardContainer } from '@/components/wizard/WizardContainer';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function WizardPage({
   params,
@@ -13,6 +14,7 @@ export default async function WizardPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -53,7 +55,7 @@ export default async function WizardPage({
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href="/dashboard/landlord/tenancies" className="hover:text-[#C49A3C] transition-colors">
-          Tenancies
+          {t('nav_tenancies', lang)}
         </Link>
         <span>/</span>
         <Link
@@ -63,20 +65,20 @@ export default async function WizardPage({
           {tenancy.room.property.address} — {tenancy.room.label}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Agreement Wizard</span>
+        <span className="text-white/70 font-medium">{t('wiz_title', lang)}</span>
       </div>
 
       {/* Header */}
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-white">Agreement Wizard</h1>
+        <h1 className="text-2xl font-bold text-white">{t('wiz_title', lang)}</h1>
         <p className="text-white/50 text-sm mt-1">
-          Tenant: <span className="font-medium">{tenancy.tenant.name}</span>
+          <span className="font-medium">{t('wiz_tenant_named', lang, { name: tenancy.tenant.name })}</span>
           {' · '}
           {tenancy.room.property.address}, {tenancy.room.property.city}
         </p>
         {tenancy.agreementPreferences && !tenancy.agreementPreferences.isComplete && (
           <div className="mt-3 bg-[rgba(251,191,36,0.08)] border border-[rgba(251,191,36,0.25)] rounded-lg px-4 py-3 text-sm text-[#E8B84B]">
-            You have a draft in progress. Continue where you left off or start over by adjusting your answers.
+            {t('wiz_draft_banner', lang)}
           </div>
         )}
       </div>

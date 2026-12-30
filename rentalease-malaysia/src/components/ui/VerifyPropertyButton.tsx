@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props {
   propertyId: string;
@@ -10,6 +11,7 @@ interface Props {
 type State = 'idle' | 'rejecting' | 'verified' | 'rejected';
 
 export default function VerifyPropertyButton({ propertyId }: Props) {
+  const { t } = useT();
   const [state, setState] = useState<State>('idle');
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
@@ -49,7 +51,7 @@ export default function VerifyPropertyButton({ propertyId }: Props) {
   if (state === 'verified') {
     return (
       <span className="text-[#4ade80] text-sm font-semibold bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] px-3 py-1.5 rounded-lg">
-        Verified
+        {t('adm_btn_verified')}
       </span>
     );
   }
@@ -57,7 +59,7 @@ export default function VerifyPropertyButton({ propertyId }: Props) {
   if (state === 'rejected') {
     return (
       <span className="text-[#f87171] text-sm font-semibold bg-[rgba(248,113,113,0.1)] border border-[rgba(248,113,113,0.25)] px-3 py-1.5 rounded-lg">
-        Rejected
+        {t('adm_btn_rejected')}
       </span>
     );
   }
@@ -68,7 +70,7 @@ export default function VerifyPropertyButton({ propertyId }: Props) {
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Reason for rejection…"
+          placeholder={t('adm_reject_reason_ph')}
           rows={3}
           autoFocus
           className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-xs text-white placeholder:text-white/20 focus:border-[rgba(248,113,113,0.5)] focus:outline-none focus:ring-0 transition-colors resize-none"
@@ -79,14 +81,14 @@ export default function VerifyPropertyButton({ propertyId }: Props) {
             disabled={loading || !reason.trim()}
             className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold py-1.5 rounded-lg transition-colors"
           >
-            {loading ? 'Rejecting…' : 'Confirm'}
+            {loading ? t('adm_kyc_rejecting') : t('adm_btn_confirm')}
           </button>
           <button
             onClick={() => { setState('idle'); setReason(''); }}
             disabled={loading}
             className="flex-1 bg-white/5 hover:bg-white/10 text-white/60 text-xs font-semibold py-1.5 rounded-lg transition-colors"
           >
-            Cancel
+            {t('common_cancel')}
           </button>
         </div>
       </div>
@@ -100,14 +102,14 @@ export default function VerifyPropertyButton({ propertyId }: Props) {
         disabled={loading}
         className="bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold px-4 py-1.5 rounded-lg transition-colors"
       >
-        Verify
+        {t('adm_btn_verify')}
       </button>
       <button
         onClick={() => setState('rejecting')}
         disabled={loading}
         className="border border-[rgba(248,113,113,0.25)] hover:bg-[rgba(248,113,113,0.08)] text-[#f87171] text-sm font-semibold px-4 py-1.5 rounded-lg transition-colors"
       >
-        Reject
+        {t('adm_kyc_reject')}
       </button>
     </div>
   );

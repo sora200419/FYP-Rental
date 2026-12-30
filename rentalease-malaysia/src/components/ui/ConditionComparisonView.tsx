@@ -12,6 +12,7 @@ import {
 } from '@/lib/compareConditionReports'
 import { computeMeterUsageDelta, formatMeterValue } from '@/lib/meterReadings'
 import { useT } from '@/components/providers/LanguageProvider'
+import { localeFor } from '@/lib/i18n'
 
 type ReportSummary = {
   createdAt: string
@@ -27,7 +28,7 @@ type LightboxPhoto = {
   imageUrl: string
   caption: string | null
   roomLabel: string
-  side: 'Move-In' | 'Move-Out'
+  side: 'MOVE_IN' | 'MOVE_OUT'
   capturedAt?: string | null
   cameraModel?: string | null
 }
@@ -41,22 +42,31 @@ type Props = {
   tenantName: string
 }
 
-const STATUS_BADGE: Record<string, { label: string; className: string }> = {
-  DRAFT:                  { label: 'Draft',               className: 'bg-white/5 text-white/60' },
-  SUBMITTED:              { label: 'Submitted',           className: 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C]' },
-  PENDING_REVIEW:         { label: 'Pending Review',      className: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]' },
-  CORRECTION_REQUESTED:   { label: 'Correction Requested', className: 'bg-[rgba(251,146,60,0.14)] text-[#fdba74]' },
-  COUNTER_EVIDENCE_ADDED: { label: 'Counter Evidence',    className: 'bg-[rgba(196,154,60,0.14)] text-[#E8B84B]' },
-  ACCEPTED:               { label: 'Accepted',            className: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]' },
-  DISPUTED:               { label: 'Disputed',            className: 'bg-[rgba(248,113,113,0.1)] text-[#f87171]' },
-  LOCKED:                 { label: 'Locked',              className: 'bg-white/10 text-white/70' },
+const STATUS_BADGE_CLASS: Record<string, string> = {
+  DRAFT: 'bg-white/5 text-white/60',
+  SUBMITTED: 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C]',
+  PENDING_REVIEW: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]',
+  CORRECTION_REQUESTED: 'bg-[rgba(251,146,60,0.14)] text-[#fdba74]',
+  COUNTER_EVIDENCE_ADDED: 'bg-[rgba(196,154,60,0.14)] text-[#E8B84B]',
+  ACCEPTED: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]',
+  DISPUTED: 'bg-[rgba(248,113,113,0.1)] text-[#f87171]',
+  LOCKED: 'bg-white/10 text-white/70',
+}
+
+function translateRoom(room: string, t: ReturnType<typeof useT>['t']): string {
+  const key = `cond_room_${room.replace(/\s+/g, '_')}`
+  const translated = t(key as Parameters<typeof t>[0])
+  return translated === key ? room : translated
 }
 
 function StatusBadge({ status }: { status: string }) {
-  const cfg = STATUS_BADGE[status] ?? { label: status, className: 'bg-white/5 text-white/60' }
+  const { t } = useT()
+  const className = STATUS_BADGE_CLASS[status] ?? 'bg-white/5 text-white/60'
+  const key = `cond_status_${status}`
+  const text = t(key as Parameters<typeof t>[0])
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${cfg.className}`}>
-      {cfg.label}
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${className}`}>
+      {text === key ? status : text}
     </span>
   )
 }
@@ -69,13 +79,15 @@ function PhotoGrid({
 }: {
   photos: ComparisonPhoto[]
   roomLabel: string
-  side: 'Move-In' | 'Move-Out'
+  side: 'MOVE_IN' | 'MOVE_OUT'
   onSelect: (photo: LightboxPhoto) => void
 }) {
+  const { t } = useT()
+  const displayRoom = translateRoom(roomLabel, t)
   if (photos.length === 0) {
     return (
       <div className="flex items-center justify-center h-24 rounded-lg bg-white/[0.03] border border-dashed border-[rgba(196,154,60,0.15)]">
-        <p className="text-xs text-white/40">Not documented</p>
+        <p className="text-xs text-white/40">{t('cond_cmp_not_documented')}</p>
       </div>
     )
   }
@@ -96,11 +108,11 @@ function PhotoGrid({
               })
             }
             className="relative block w-full aspect-square rounded-lg overflow-hidden bg-white/5 border border-transparent hover:border-[#C49A3C] transition-colors focus:outline-none focus:ring-2 focus:ring-[#C49A3C]"
-            title={photo.caption ?? `View ${side} photo for ${roomLabel}`}
+            title={photo.caption ?? displayRoom}
           >
             <Image
               src={photo.imageUrl}
-              alt={photo.caption ?? 'Condition photo'}
+              alt={photo.caption ?? displayRoom}
               fill
               unoptimized
               className="object-cover"
@@ -125,12 +137,18 @@ function RoomCard({
   group: RoomGroup
   onSelect: (photo: LightboxPhoto) => void
 }) {
+  const { t } = useT()
   return (
     <div className="bg-[#1C2740] border border-[rgba(196,154,60,0.15)] rounded-xl overflow-hidden">
       <div className="bg-white/[0.03] border-b border-[rgba(196,154,60,0.15)] px-4 py-2.5 flex items-center gap-2">
-        <span className="text-sm font-semibold text-white/70">{group.roomLabel}</span>
+        <span className="text-sm font-semibold text-white/70">
+          {translateRoom(group.roomLabel, t)}
+        </span>
         <span className="text-xs text-white/40">
-          · {group.moveInPhotos.length} move-in · {group.moveOutPhotos.length} move-out
+          {t('cond_cmp_room_counts', {
+            moveIn: group.moveInPhotos.length,
+            moveOut: group.moveOutPhotos.length,
+          })}
         </span>
       </div>
       <div className="grid grid-cols-2 divide-x divide-[rgba(255,255,255,0.06)]">
@@ -138,7 +156,7 @@ function RoomCard({
           <PhotoGrid
             photos={group.moveInPhotos}
             roomLabel={group.roomLabel}
-            side="Move-In"
+            side="MOVE_IN"
             onSelect={onSelect}
           />
         </div>
@@ -146,7 +164,7 @@ function RoomCard({
           <PhotoGrid
             photos={group.moveOutPhotos}
             roomLabel={group.roomLabel}
-            side="Move-Out"
+            side="MOVE_OUT"
             onSelect={onSelect}
           />
         </div>
@@ -163,11 +181,17 @@ export default function ConditionComparisonView({
   propertyLabel,
   tenantName,
 }: Props) {
-  const { t } = useT()
+  const { lang, t } = useT()
+  const locale = localeFor(lang)
   const [selectedPhoto, setSelectedPhoto] = useState<LightboxPhoto | null>(null)
   const { matched, moveInOnly, moveOutOnly } = comparison
   const isEmpty = matched.length === 0 && moveInOnly.length === 0 && moveOutOnly.length === 0
-  const baselineWarning = getMoveInBaselineWarning(moveInReport.status)
+  const baselineWarning = getMoveInBaselineWarning(moveInReport.status, lang)
+
+  const photoCountText = (count: number) =>
+    count === 1
+      ? t('cond_photo_count_one', { count })
+      : t('cond_photo_count_other', { count })
 
   const hasMeterData =
     moveInReport.electricityMeterKwh != null ||
@@ -210,47 +234,55 @@ export default function ConditionComparisonView({
         href={backHref}
         className="inline-flex items-center gap-1.5 text-sm text-white/50 hover:text-[#C49A3C] mb-6 transition-colors"
       >
-        ← Back to Condition Reports
+        {t('cond_cmp_back')}
       </Link>
 
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">Move-In vs Move-Out</h1>
+        <h1 className="text-2xl font-bold text-white">{t('cond_cmp_title')}</h1>
         <p className="text-white/50 text-sm mt-1">
-          {propertyLabel} · Tenant: {tenantName}
+          {t('cond_cmp_subtitle', { property: propertyLabel, tenant: tenantName })}
         </p>
       </div>
 
       {/* Summary bar */}
       <div className="grid grid-cols-2 gap-4 mb-6">
         <div className="bg-[#1C2740] border border-[rgba(196,154,60,0.15)] rounded-xl px-5 py-4 border-l-4 border-l-blue-500">
-          <p className="text-xs font-semibold uppercase tracking-wide text-blue-500 mb-1">Move-In</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-blue-500 mb-1">
+            {t('cond_type_MOVE_IN')}
+          </p>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-white">
-              {new Date(moveInReport.createdAt).toLocaleDateString('en-MY', {
+              {new Date(moveInReport.createdAt).toLocaleDateString(locale, {
                 day: 'numeric', month: 'short', year: 'numeric',
               })}
             </span>
             <StatusBadge status={moveInReport.status} />
           </div>
           <p className="text-xs text-white/50 mt-1">
-            By {moveInReport.createdByName} · {moveInReport.photoCount}{' '}
-            {moveInReport.photoCount === 1 ? 'photo' : 'photos'}
+            {t('cond_cmp_by_meta', {
+              name: moveInReport.createdByName,
+              photos: photoCountText(moveInReport.photoCount),
+            })}
           </p>
         </div>
 
         <div className="bg-[#1C2740] border border-[rgba(196,154,60,0.15)] rounded-xl px-5 py-4 border-l-4 border-l-amber-400">
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-500 mb-1">Move-Out</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-amber-500 mb-1">
+            {t('cond_type_MOVE_OUT')}
+          </p>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-white">
-              {new Date(moveOutReport.createdAt).toLocaleDateString('en-MY', {
+              {new Date(moveOutReport.createdAt).toLocaleDateString(locale, {
                 day: 'numeric', month: 'short', year: 'numeric',
               })}
             </span>
             <StatusBadge status={moveOutReport.status} />
           </div>
           <p className="text-xs text-white/50 mt-1">
-            By {moveOutReport.createdByName} · {moveOutReport.photoCount}{' '}
-            {moveOutReport.photoCount === 1 ? 'photo' : 'photos'}
+            {t('cond_cmp_by_meta', {
+              name: moveOutReport.createdByName,
+              photos: photoCountText(moveOutReport.photoCount),
+            })}
           </p>
         </div>
       </div>
@@ -265,7 +297,7 @@ export default function ConditionComparisonView({
             <table className="w-full text-sm text-left">
               <thead>
                 <tr className="border-b border-white/10 text-xs text-white/45">
-                  <th className="py-2 pr-4 font-medium">Utility</th>
+                  <th className="py-2 pr-4 font-medium">{t('cond_cmp_utility_col')}</th>
                   <th className="py-2 px-4 font-medium">{t('meter_move_in')}</th>
                   <th className="py-2 px-4 font-medium">{t('meter_move_out')}</th>
                   <th className="py-2 pl-4 font-medium text-right">{t('meter_usage_delta')}</th>
@@ -323,17 +355,17 @@ export default function ConditionComparisonView({
 
       {isEmpty ? (
         <div className="text-center py-20 bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)]">
-          <p className="text-white/70 font-semibold text-lg">No photos to compare</p>
+          <p className="text-white/70 font-semibold text-lg">{t('cond_cmp_empty_title')}</p>
           <p className="text-white/40 text-sm mt-1">
-            Neither report has any photos uploaded yet.
+            {t('cond_cmp_empty_desc')}
           </p>
         </div>
       ) : (
         <>
           {/* Column headers */}
           <div className="grid grid-cols-2 gap-4 px-1 mb-2">
-            <p className="text-xs font-bold uppercase tracking-wide text-blue-500">← Move-In Photos</p>
-            <p className="text-xs font-bold uppercase tracking-wide text-amber-500">Move-Out Photos →</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-blue-500">{t('cond_cmp_move_in_col')}</p>
+            <p className="text-xs font-bold uppercase tracking-wide text-amber-500">{t('cond_cmp_move_out_col')}</p>
           </div>
 
           {/* Matched rooms */}
@@ -349,7 +381,7 @@ export default function ConditionComparisonView({
           {moveInOnly.length > 0 && (
             <div className="mb-6">
               <p className="text-xs font-semibold uppercase tracking-wide text-white/40 mb-2">
-                Move-In only (no matching move-out room)
+                {t('cond_cmp_move_in_only')}
               </p>
               <div className="space-y-3">
                 {moveInOnly.map((group) => (
@@ -363,7 +395,7 @@ export default function ConditionComparisonView({
           {moveOutOnly.length > 0 && (
             <div className="mb-6">
               <p className="text-xs font-semibold uppercase tracking-wide text-white/40 mb-2">
-                Move-Out only (no matching move-in room)
+                {t('cond_cmp_move_out_only')}
               </p>
               <div className="space-y-3">
                 {moveOutOnly.map((group) => (
@@ -379,7 +411,7 @@ export default function ConditionComparisonView({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={`${selectedPhoto.side} photo for ${selectedPhoto.roomLabel}`}
+          aria-label={`${translateRoom(selectedPhoto.roomLabel, t)} · ${selectedPhoto.side === 'MOVE_IN' ? t('cond_type_MOVE_IN') : t('cond_type_MOVE_OUT')}`}
           onClick={() => setSelectedPhoto(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
         >
@@ -390,7 +422,8 @@ export default function ConditionComparisonView({
             <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white truncate">
-                  {selectedPhoto.roomLabel} · {selectedPhoto.side}
+                  {translateRoom(selectedPhoto.roomLabel, t)} ·{' '}
+                  {selectedPhoto.side === 'MOVE_IN' ? t('cond_type_MOVE_IN') : t('cond_type_MOVE_OUT')}
                 </p>
                 {selectedPhoto.caption && (
                   <p className="text-xs text-white/55 truncate mt-0.5">{selectedPhoto.caption}</p>
@@ -398,7 +431,7 @@ export default function ConditionComparisonView({
                 {(selectedPhoto.capturedAt || selectedPhoto.cameraModel) && (
                   <p className="text-[11px] text-[#E8B84B]/80 truncate mt-0.5">
                     {selectedPhoto.capturedAt
-                      ? `${t('exif_captured')}: ${new Date(selectedPhoto.capturedAt).toLocaleString('en-MY', { timeZone: 'Asia/Kuala_Lumpur' })}`
+                      ? `${t('exif_captured')}: ${new Date(selectedPhoto.capturedAt).toLocaleString(locale, { timeZone: 'Asia/Kuala_Lumpur' })}`
                       : ''}
                     {selectedPhoto.capturedAt && selectedPhoto.cameraModel ? ' · ' : ''}
                     {selectedPhoto.cameraModel ? `${t('exif_camera')}: ${selectedPhoto.cameraModel}` : ''}
@@ -412,14 +445,14 @@ export default function ConditionComparisonView({
                   rel="noopener noreferrer"
                   className="text-xs font-semibold text-[#C49A3C] hover:text-[#E8B84B]"
                 >
-                  Open original
+                  {t('cond_cmp_open_original')}
                 </a>
                 <button
                   type="button"
                   onClick={() => setSelectedPhoto(null)}
                   className="rounded-lg border border-white/15 px-2.5 py-1 text-xs font-medium text-white/70 hover:bg-white/10"
                 >
-                  Close
+                  {t('common_close')}
                 </button>
               </div>
             </div>
@@ -427,7 +460,7 @@ export default function ConditionComparisonView({
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={selectedPhoto.imageUrl}
-                alt={selectedPhoto.caption ?? `${selectedPhoto.roomLabel} ${selectedPhoto.side}`}
+                alt={selectedPhoto.caption ?? translateRoom(selectedPhoto.roomLabel, t)}
                 className="max-h-[70vh] max-w-full object-contain rounded"
               />
             </div>

@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
-// Common room labels for Malaysian residential properties.
-// The user can also type a custom label for unusual spaces.
+// Canonical room values are persisted in DB for move-in/out comparison matching.
 const ROOM_OPTIONS = [
   'Living Room',
   'Kitchen',
@@ -20,12 +20,19 @@ const ROOM_OPTIONS = [
   'Exterior',
 ];
 
+function translateRoom(room: string, t: ReturnType<typeof useT>['t']): string {
+  const key = `cond_room_${room.replace(/\s+/g, '_')}`;
+  const translated = t(key as Parameters<typeof t>[0]);
+  return translated === key ? room : translated;
+}
+
 interface Props {
   reportId: string;
 }
 
 export default function ConditionPhotoUploader({ reportId }: Props) {
   const router = useRouter();
+  const { t } = useT();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewUrlRef = useRef<string | null>(null);
 
@@ -60,7 +67,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
     if (!file) return;
 
     if (!effectiveRoom) {
-      setError('Please select or enter a room/area label.');
+      setError(t('cond_up_err_failed'));
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
@@ -89,14 +96,14 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
 
       if (!response.ok) {
         const result = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(result?.error ?? 'Upload failed');
+        throw new Error(result?.error ?? t('cond_up_err_failed'));
       }
 
       setCaption('');
       router.refresh();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Upload failed. Please try again.',
+        err instanceof Error ? err.message : t('cond_up_err_failed'),
       );
     } finally {
       clearPreview();
@@ -108,15 +115,15 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
   return (
     <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#111827]/55 p-5 shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
       <div className="mb-4">
-        <p className="text-sm font-semibold text-white">Add Photos</p>
+        <p className="text-sm font-semibold text-white">{t('cond_up_title')}</p>
         <p className="mt-0.5 text-xs text-white/40">
-          Upload room evidence for this condition report.
+          {t('cond_up_subtitle')}
         </p>
       </div>
 
       <div className="mb-3">
         <label className="mb-1.5 block text-xs font-semibold text-white/55">
-          Room / Area
+          {t('cond_up_room_label')}
         </label>
         {!useCustomRoom ? (
           <div className="flex gap-2">
@@ -127,7 +134,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
             >
               {ROOM_OPTIONS.map((room) => (
                 <option key={room} value={room} className="bg-[#0f172a] text-white">
-                  {room}
+                  {translateRoom(room, t)}
                 </option>
               ))}
             </select>
@@ -136,7 +143,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
               onClick={() => setUseCustomRoom(true)}
               className="shrink-0 rounded-lg border border-[rgba(196,154,60,0.2)] px-3 text-xs font-semibold text-[#C49A3C] transition-colors hover:bg-[rgba(196,154,60,0.1)] hover:text-[#E8B84B]"
             >
-              Custom
+              {t('cond_up_custom_btn')}
             </button>
           </div>
         ) : (
@@ -145,7 +152,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
               type="text"
               value={customRoom}
               onChange={(e) => setCustomRoom(e.target.value)}
-              placeholder="e.g. Laundry Area, Rooftop"
+              placeholder={t('cond_up_custom_ph')}
               className="flex-1 rounded-lg border border-[rgba(196,154,60,0.18)] bg-[#0f172a] px-3 py-2 text-sm text-white placeholder:text-white/30 shadow-inner shadow-black/10 focus:border-[#C49A3C] focus:outline-none focus:ring-2 focus:ring-[rgba(196,154,60,0.25)]"
             />
             <button
@@ -156,7 +163,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
               }}
               className="shrink-0 rounded-lg border border-white/10 px-3 text-xs font-semibold text-white/50 transition-colors hover:bg-white/5 hover:text-white/70"
             >
-              Preset
+              {t('cond_up_preset_btn')}
             </button>
           </div>
         )}
@@ -164,13 +171,13 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
 
       <div className="mb-3">
         <label className="mb-1.5 block text-xs font-semibold text-white/55">
-          Caption <span className="text-white/30">(optional)</span>
+          {t('cond_up_caption_label')}
         </label>
         <input
           type="text"
           value={caption}
           onChange={(e) => setCaption(e.target.value)}
-          placeholder="e.g. Scratch on wall near window"
+          placeholder={t('cond_up_caption_ph')}
           maxLength={500}
           className="w-full rounded-lg border border-[rgba(196,154,60,0.18)] bg-[#0f172a] px-3 py-2 text-sm text-white placeholder:text-white/30 shadow-inner shadow-black/10 focus:border-[#C49A3C] focus:outline-none focus:ring-2 focus:ring-[rgba(196,154,60,0.25)]"
         />
@@ -181,7 +188,7 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={preview}
-            alt="Uploading preview"
+            alt={t('cond_up_preview_alt')}
             className="h-full w-full object-cover"
           />
           <div className="absolute inset-0 flex items-center justify-center bg-black/35">
@@ -211,10 +218,10 @@ export default function ConditionPhotoUploader({ reportId }: Props) {
           {isUploading ? (
             <>
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#E8B84B] border-t-transparent" />
-              Uploading...
+              {t('cond_up_uploading')}
             </>
           ) : (
-            <>Choose Photo</>
+            <>{t('cond_up_choose_btn')}</>
           )}
         </label>
       </div>

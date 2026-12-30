@@ -1,4 +1,5 @@
 import { isZeroDeposit } from './tenancyLifecycle';
+import { t, type Language } from './i18n';
 
 type DeductionWithStoredPhotoIds = {
   photoIds?: string | null;
@@ -68,8 +69,16 @@ export function attachEvidencePhotosToDeductions<
 
 export function getLifecycleCompletionState(
   refundStatus: string,
+  lang: Language = 'en',
 ): LifecycleCompletionState | null {
   if (refundStatus !== 'PAID') return null;
+
+  if (lang === 'ms') {
+    return {
+      title: t('dep_lifecycle_done_title', 'ms'),
+      message: t('dep_lifecycle_done_desc', 'ms'),
+    };
+  }
 
   return {
     title: 'Lifecycle completed',

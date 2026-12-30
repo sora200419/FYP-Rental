@@ -1,5 +1,6 @@
 'use client';
 
+import { useT } from '@/components/providers/LanguageProvider';
 import { WizardStepLayout, FieldGroup, RadioOption, CheckboxGroup } from './WizardStepLayout';
 import type { WizardFormData } from './WizardTypes';
 
@@ -9,15 +10,17 @@ interface Props {
 }
 
 export function Step6Deposit({ data, onChange }: Props) {
+  const { t } = useT();
+
   return (
     <WizardStepLayout
       step={6}
-      title="Deposit Handling"
-      description="Specify the deposit refund timeline, permitted deductions, and dispute resolution."
+      title={t('wiz_s6_title')}
+      description={t('wiz_s6_desc')}
     >
       <FieldGroup
-        label="Deposit Refund Timeline"
-        help="How many days after a signed move-out condition report must the refund be made?"
+        label={t('wiz_s6_refund_label')}
+        help={t('wiz_s6_refund_help')}
       >
         <div className="flex gap-3 flex-wrap">
           {[7, 14, 30, 60].map((days) => (
@@ -31,22 +34,22 @@ export function Step6Deposit({ data, onChange }: Props) {
                   : 'border-white/10 text-white/70 hover:border-white/10'
               }`}
             >
-              {days} days
+              {t('wiz_s6_refund_days', { days })}
             </button>
           ))}
         </div>
       </FieldGroup>
 
       <FieldGroup
-        label="Permitted Deduction Categories"
-        help="Which categories of costs may be deducted from the deposit?"
+        label={t('wiz_s6_deduct_label')}
+        help={t('wiz_s6_deduct_help')}
       >
         <CheckboxGroup
           options={[
-            { value: 'DAMAGE', label: 'Damage beyond ordinary wear and tear' },
-            { value: 'UNPAID_RENT', label: 'Unpaid rent' },
-            { value: 'UNPAID_UTILITIES', label: 'Unpaid utility bills' },
-            { value: 'CLEANING', label: 'Professional cleaning costs' },
+            { value: 'DAMAGE', label: t('wiz_s6_ded_damage') },
+            { value: 'UNPAID_RENT', label: t('wiz_s6_ded_rent') },
+            { value: 'UNPAID_UTILITIES', label: t('wiz_s6_ded_utility') },
+            { value: 'CLEANING', label: t('wiz_s6_ded_cleaning') },
           ]}
           selected={data.deductionCategories}
           onChange={(v) => onChange({ deductionCategories: v })}
@@ -54,42 +57,39 @@ export function Step6Deposit({ data, onChange }: Props) {
       </FieldGroup>
 
       <FieldGroup
-        label="Deposit Dispute Resolution"
-        help="If the tenant disputes a deduction, how should it be resolved?"
+        label={t('wiz_s6_dispute_label')}
+        help={t('wiz_s6_dispute_help')}
       >
         <div className="space-y-2">
           <RadioOption
             value="PLATFORM_MESSAGING"
             current={data.disputeResolution}
             onChange={(v) => onChange({ disputeResolution: v })}
-            label="Good-faith discussion via platform messaging (7-day period)"
-            description="Both parties discuss through the platform before escalating."
+            label={t('wiz_s6_disp_discussion')}
           />
           <RadioOption
             value="MEDIATION"
             current={data.disputeResolution}
             onChange={(v) => onChange({ disputeResolution: v })}
-            label="Third-party mediation"
-            description="A neutral mediator is engaged before any legal action."
+            label={t('wiz_s6_disp_mediation')}
           />
           <RadioOption
             value="COURT"
             current={data.disputeResolution}
             onChange={(v) => onChange({ disputeResolution: v })}
-            label="Small Claims Tribunal or Malaysian Courts"
-            description="Disputes go directly to legal channels."
+            label={t('wiz_s6_disp_tribunal')}
           />
         </div>
       </FieldGroup>
 
       <FieldGroup
-        label="Utility Deposit"
-        help="Is a separate utility deposit collected in addition to the security deposit?"
+        label={t('wiz_s6_util_dep_label')}
+        help={t('wiz_s6_util_dep_help')}
       >
         <div className="space-y-2">
-          <RadioOption value="NONE" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label="No separate utility deposit" />
-          <RadioOption value="COMBINED" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label="Combined with security deposit" />
-          <RadioOption value="SEPARATE" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label="Collected separately" />
+          <RadioOption value="NONE" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label={t('wiz_s6_util_none')} />
+          <RadioOption value="COMBINED" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label={t('wiz_s6_util_combined')} />
+          <RadioOption value="SEPARATE" current={data.utilityDepositHandling} onChange={(v) => onChange({ utilityDepositHandling: v })} label={t('wiz_s6_util_separate')} />
         </div>
       </FieldGroup>
     </WizardStepLayout>

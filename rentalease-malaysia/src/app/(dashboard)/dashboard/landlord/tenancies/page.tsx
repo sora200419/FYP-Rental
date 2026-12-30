@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
+import { toLanguage } from '@/lib/i18n';
 
 const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
 
@@ -206,6 +207,7 @@ export default async function LandlordTenanciesPage({
         totalPages={pagination.totalPages}
         total={pagination.total}
         itemLabel="tenancies"
+        lang={toLanguage(session.user.language)}
       />
     </div>
   );

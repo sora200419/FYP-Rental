@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
+import { localeFor } from '@/lib/i18n';
 import {
   canLandlordReviseDeduction,
   canLandlordWithdrawDeduction,
@@ -44,14 +46,6 @@ interface Props {
   existingRefund: Refund | null;
   moveOutPhotos: MoveOutPhoto[];
 }
-
-const STATUS_LABEL: Record<RefundStatus, string> = {
-  PROPOSED: 'Proposed',
-  IN_REVIEW: 'Under Review',
-  AGREED: 'Agreed',
-  DISPUTED: 'Disputed',
-  PAID: 'Paid',
-};
 
 const STATUS_STYLE: Record<RefundStatus, string> = {
   PROPOSED: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]',
@@ -106,8 +100,18 @@ export default function DepositSettlementClient({
   moveOutPhotos,
 }: Props) {
   const router = useRouter();
+  const { lang, t } = useT();
+  const locale = localeFor(lang);
   const [refund, setRefund] = useState<Refund | null>(initialRefund);
   const [loading, setLoading] = useState(false);
+
+  const statusLabel: Record<RefundStatus, string> = {
+    PROPOSED: t('dep_ten_status_PROPOSED'),
+    IN_REVIEW: t('dep_ten_status_IN_REVIEW'),
+    AGREED: t('dep_ten_status_AGREED'),
+    DISPUTED: t('dep_ten_status_DISPUTED'),
+    PAID: t('dep_ten_status_PAID'),
+  };
 
   useEffect(() => {
     setRefund(initialRefund);
@@ -145,13 +149,13 @@ export default function DepositSettlementClient({
         | { refund?: RawRefund; error?: string }
         | null;
       if (!res.ok || !data?.refund) {
-        throw new Error(data?.error ?? 'Failed to start settlement');
+        throw new Error(data?.error ?? t('dep_err_action'));
       }
       setRefund(toRefund(data.refund));
       setDraftDeductions([]);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error');
+      setError(err instanceof Error ? err.message : t('dep_err_action'));
     } finally {
       setLoading(false);
     }
@@ -159,8 +163,12 @@ export default function DepositSettlementClient({
 
   const addDraftDeduction = () => {
     const amount = parseFloat(newAmount);
-    if (newReason.trim().length < 5 || !(amount > 0)) {
-      setError('Each deduction needs a reason (at least 5 characters) and an amount above zero.');
+    if (newReason.trim().length < 5) {
+      setError(t('dep_err_reason'));
+      return;
+    }
+    if (!(amount > 0)) {
+      setError(t('dep_err_amount'));
       return;
     }
     setError(null);
@@ -190,7 +198,7 @@ export default function DepositSettlementClient({
       const data = (await res.json().catch(() => null)) as
         | { deduction?: RawDeduction; error?: string }
         | null;
-      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? 'Failed');
+      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? t('dep_err_action'));
       const createdDeduction = toDeduction(data.deduction);
       setRefund((prev) => {
         if (!prev) return prev;
@@ -209,7 +217,7 @@ export default function DepositSettlementClient({
       setNewAmount('');
       setSelectedPhotos([]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error');
+      setError(err instanceof Error ? err.message : t('dep_err_action'));
     } finally {
       setAddingDeduction(false);
     }
@@ -228,7 +236,7 @@ export default function DepositSettlementClient({
       const data = (await res.json().catch(() => null)) as
         | { refund?: { refundAmount?: number | string; status?: RefundStatus }; error?: string }
         | null;
-      if (!res.ok) throw new Error(data?.error ?? 'Failed');
+      if (!res.ok) throw new Error(data?.error ?? t('dep_err_action'));
       setRefund((prev) => {
         if (!prev) return prev;
         const updated = prev.deductions.map((d) =>
@@ -250,7 +258,7 @@ export default function DepositSettlementClient({
       if (revisingId === deductionId) setRevisingId(null);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error');
+      setError(err instanceof Error ? err.message : t('dep_err_action'));
     } finally {
       setBusyDeductionId(null);
     }
@@ -267,8 +275,12 @@ export default function DepositSettlementClient({
     if (!refund) return;
     const amount = parseFloat(reviseAmount);
     const trimmedReason = reviseReason.trim();
-    if (!(amount > 0) || trimmedReason.length < 5) {
-      setError('Revised deduction needs a reason (at least 5 characters) and an amount above zero.');
+    if (trimmedReason.length < 5) {
+      setError(t('dep_err_reason'));
+      return;
+    }
+    if (!(amount > 0)) {
+      setError(t('dep_err_amount'));
       return;
     }
 
@@ -291,7 +303,7 @@ export default function DepositSettlementClient({
             error?: string;
           }
         | null;
-      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? 'Failed to revise deduction');
+      if (!res.ok || !data?.deduction) throw new Error(data?.error ?? t('dep_err_action'));
       const updatedDeduction = toDeduction(data.deduction);
       setRefund((prev) => {
         if (!prev) return prev;
@@ -312,7 +324,7 @@ export default function DepositSettlementClient({
       setRevisingId(null);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error');
+      setError(err instanceof Error ? err.message : t('dep_err_action'));
     } finally {
       setBusyDeductionId(null);
     }
@@ -333,7 +345,7 @@ export default function DepositSettlementClient({
         | { paidProofUrl?: string | null; paidProofIsPdf?: boolean; error?: string }
         | null;
       if (!res.ok) {
-        throw new Error(data?.error ?? 'Failed to mark settlement complete');
+        throw new Error(data?.error ?? t('dep_err_action'));
       }
       setRefund((prev) =>
         prev
@@ -348,7 +360,7 @@ export default function DepositSettlementClient({
       );
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error');
+      setError(err instanceof Error ? err.message : t('dep_err_action'));
     } finally {
       setUploadingProof(false);
       if (proofFileRef.current) proofFileRef.current.value = '';
@@ -361,13 +373,20 @@ export default function DepositSettlementClient({
     void markPaidRequest(file);
   };
 
+  const deductionStatusLabel: Record<DeductionStatus, string> = {
+    PROPOSED: t('dep_deduct_status_PROPOSED'),
+    ACCEPTED: t('dep_deduct_status_ACCEPTED'),
+    DISPUTED: t('dep_deduct_status_DISPUTED'),
+    WITHDRAWN: t('dep_deduct_status_WITHDRAWN'),
+  };
+
   const renderDeductionFields = (onAdd: () => void, busy: boolean, addLabel: string) => (
     <div className="space-y-3">
       <input
         type="text"
         value={newReason}
         onChange={(e) => setNewReason(e.target.value)}
-        placeholder="Reason (e.g. damaged bedroom door, RM 350)"
+        placeholder={t('dep_reason_ph')}
         className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors"
       />
       <div className="flex gap-2">
@@ -375,7 +394,7 @@ export default function DepositSettlementClient({
           type="number"
           value={newAmount}
           onChange={(e) => setNewAmount(e.target.value)}
-          placeholder="Amount (RM)"
+          placeholder={t('dep_amount_ph')}
           min="0"
           step="0.01"
           className="flex-1 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors"
@@ -392,7 +411,7 @@ export default function DepositSettlementClient({
 
       {moveOutPhotos.length > 0 && (
         <div>
-          <p className="text-xs text-white/40 mb-1.5">Attach move-out photos as evidence (optional)</p>
+          <p className="text-xs text-white/40 mb-1.5">{t('dep_attach_hint')}</p>
           <div className="flex flex-wrap gap-2">
             {moveOutPhotos.map((photo) => (
               <label key={photo.id} className="cursor-pointer">
@@ -430,10 +449,9 @@ export default function DepositSettlementClient({
     return (
       <div className="space-y-5">
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
-          <p className="font-semibold text-white">Start deposit settlement</p>
+          <p className="font-semibold text-white">{t('dep_start_title')}</p>
           <p className="text-sm text-white/40 mt-1 mb-5">
-            Add any deductions for damages or unpaid amounts, then submit them to {tenantName} for review.
-            If there is nothing to deduct, refund the full deposit.
+            {t('dep_start_desc')} ({tenantName})
           </p>
 
           {draftDeductions.length > 0 && (
@@ -443,7 +461,9 @@ export default function DepositSettlementClient({
                   <div className="min-w-0">
                     <p className="text-sm text-white">{d.reason}</p>
                     {d.photoIds.length > 0 && (
-                      <p className="text-xs text-white/40">{d.photoIds.length} evidence photo(s)</p>
+                      <p className="text-xs text-white/40">
+                        {t('dep_evidence_count', { count: d.photoIds.length })}
+                      </p>
                     )}
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
@@ -453,21 +473,21 @@ export default function DepositSettlementClient({
                       onClick={() => setDraftDeductions((prev) => prev.filter((_, j) => j !== i))}
                       className="text-xs text-[#f87171]/60 hover:text-[#f87171]"
                     >
-                      Remove
+                      {t('dep_remove')}
                     </button>
                   </div>
                 </div>
               ))}
               <div className="flex justify-between pt-1 text-sm">
-                <span className="text-white/50">Total deductions</span>
+                <span className="text-white/50">{t('dep_total_deductions')}</span>
                 <span className="font-semibold text-white">{formatRM(draftTotal)}</span>
               </div>
             </div>
           )}
 
           <div className="border-t border-[rgba(196,154,60,0.1)] pt-4">
-            <p className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">Add Deduction</p>
-            {renderDeductionFields(addDraftDeduction, false, '+ Add')}
+            <p className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">{t('dep_add_deduction')}</p>
+            {renderDeductionFields(addDraftDeduction, false, t('dep_add_short'))}
           </div>
 
           {error && <p className="text-[#f87171] text-sm mt-4">{error}</p>}
@@ -480,10 +500,10 @@ export default function DepositSettlementClient({
               className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] font-semibold px-6 py-2.5 rounded-lg text-sm"
             >
               {loading
-                ? 'Submitting…'
+                ? t('dep_submitting')
                 : draftDeductions.length > 0
-                  ? `Submit ${draftDeductions.length} deduction(s) to tenant`
-                  : 'Refund full deposit (no deductions)'}
+                  ? t('dep_submit_deductions', { count: draftDeductions.length })
+                  : t('dep_submit_full_refund')}
             </button>
           </div>
         </div>
@@ -496,22 +516,22 @@ export default function DepositSettlementClient({
   const canWithdrawDeductions = ['PROPOSED', 'IN_REVIEW', 'DISPUTED'].includes(refund.status);
   const canMarkPaid = refund.status === 'AGREED';
   const isZeroRefund = refund.refundAmount === 0;
-  const lifecycleCompletion = getLifecycleCompletionState(refund.status);
+  const lifecycleCompletion = getLifecycleCompletionState(refund.status, lang);
 
   return (
     <div className="space-y-5">
       {/* Status header */}
       <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5 flex items-center justify-between">
         <div>
-          <p className="text-sm text-white/40">Refund Status</p>
+          <p className="text-sm text-white/40">{t('dep_refund_status_label')}</p>
           <span className={`inline-block mt-1 text-sm font-semibold px-3 py-1 rounded-full ${STATUS_STYLE[refund.status]}`}>
-            {STATUS_LABEL[refund.status]}
+            {statusLabel[refund.status]}
           </span>
         </div>
         <div className="text-right">
-          <p className="text-xs text-white/40">Original deposit</p>
+          <p className="text-xs text-white/40">{t('dep_original_deposit')}</p>
           <p className="font-semibold text-white">{formatRM(refund.originalAmount)}</p>
-          <p className="text-xs text-white/40 mt-2">Refund amount</p>
+          <p className="text-xs text-white/40 mt-2">{t('dep_refund_amount')}</p>
           <p className={`font-bold text-lg ${refund.refundAmount === 0 ? 'text-[#f87171]' : 'text-[#4ade80]'}`}>
             {formatRM(refund.refundAmount)}
           </p>
@@ -532,11 +552,11 @@ export default function DepositSettlementClient({
       {/* Deductions list */}
       <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5">
         <h2 className="text-sm font-semibold text-white/50 uppercase tracking-wider mb-4">
-          Deductions
+          {t('dep_deductions_heading')}
         </h2>
 
         {refund.deductions.length === 0 && (
-          <p className="text-sm text-white/40 mb-4">No deductions added. Full deposit will be refunded.</p>
+          <p className="text-sm text-white/40 mb-4">{t('dep_no_deductions')}</p>
         )}
 
         {refund.deductions.length > 0 && (
@@ -549,12 +569,12 @@ export default function DepositSettlementClient({
                 <div key={d.id} className="py-2 border-b border-white/[0.06] last:border-0">
                   {isRevising ? (
                     <div className="space-y-2.5 bg-white/[0.03] border border-[rgba(196,154,60,0.2)] rounded-lg p-3">
-                      <p className="text-xs font-semibold text-[#C49A3C]">Revise deduction (re-sends to tenant for review)</p>
+                      <p className="text-xs font-semibold text-[#C49A3C]">{t('dep_revise_title')}</p>
                       <input
                         type="text"
                         value={reviseReason}
                         onChange={(e) => setReviseReason(e.target.value)}
-                        placeholder="Deduction reason (min 5 characters)"
+                        placeholder={t('dep_reason_ph')}
                         className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white placeholder:text-white/25 focus:border-[#C49A3C] focus:outline-none"
                       />
                       <div className="flex flex-wrap items-center gap-2">
@@ -562,7 +582,7 @@ export default function DepositSettlementClient({
                           type="number"
                           value={reviseAmount}
                           onChange={(e) => setReviseAmount(e.target.value)}
-                          placeholder="Amount (RM)"
+                          placeholder={t('dep_amount_ph')}
                           min="0.01"
                           step="0.01"
                           className="w-36 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-white focus:border-[#C49A3C] focus:outline-none"
@@ -573,7 +593,7 @@ export default function DepositSettlementClient({
                           disabled={isBusy}
                           className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-3 py-2 text-xs font-semibold text-[#1C2740] disabled:opacity-50"
                         >
-                          {isBusy ? 'Saving…' : 'Save Revision'}
+                          {isBusy ? t('dep_saving') : t('dep_save_revision')}
                         </button>
                         <button
                           type="button"
@@ -581,7 +601,7 @@ export default function DepositSettlementClient({
                           disabled={isBusy}
                           className="rounded-lg border border-white/15 px-3 py-2 text-xs text-white/60 hover:bg-white/5 disabled:opacity-50"
                         >
-                          Cancel
+                          {t('common_cancel')}
                         </button>
                       </div>
                     </div>
@@ -593,9 +613,7 @@ export default function DepositSettlementClient({
                         </p>
                         <div className="flex flex-wrap items-center gap-2 mt-0.5">
                           <span className={`text-xs font-medium ${DEDUCTION_STYLE[d.status]}`}>
-                            {d.status === 'PROPOSED' ? 'Pending response' :
-                             d.status === 'ACCEPTED' ? 'Accepted' :
-                             d.status === 'DISPUTED' ? 'Disputed' : 'Withdrawn'}
+                            {deductionStatusLabel[d.status]}
                           </span>
                           {d.tenantDisputeNote && (
                             <span className="text-xs text-[#f87171]" title={d.tenantDisputeNote}>
@@ -616,7 +634,7 @@ export default function DepositSettlementClient({
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
                                   src={photo.imageUrl}
-                                  alt={`Evidence photo for ${photo.area}`}
+                                  alt={t('dep_evidence_alt', { area: photo.area })}
                                   className="h-12 w-12 rounded-md border border-[rgba(196,154,60,0.2)] object-cover"
                                 />
                               </a>
@@ -635,7 +653,7 @@ export default function DepositSettlementClient({
                             disabled={isBusy}
                             className="text-xs text-[#C49A3C] hover:text-[#E8B84B] disabled:opacity-50"
                           >
-                            Revise
+                            {t('dep_revise_btn')}
                           </button>
                         )}
                         {canLandlordWithdrawDeduction(d.status) && canWithdrawDeductions && (
@@ -645,7 +663,7 @@ export default function DepositSettlementClient({
                             disabled={isBusy}
                             className="text-xs text-[#f87171]/60 hover:text-[#f87171] disabled:opacity-50"
                           >
-                            {isBusy ? '…' : 'Withdraw'}
+                            {isBusy ? '…' : t('dep_withdraw_btn')}
                           </button>
                         )}
                       </div>
@@ -657,7 +675,7 @@ export default function DepositSettlementClient({
 
             {activeDeductions.length > 0 && (
               <div className="flex justify-between pt-2 text-sm">
-                <span className="text-white/50">Total deductions</span>
+                <span className="text-white/50">{t('dep_total_deductions')}</span>
                 <span className="font-semibold text-white">
                   {formatRM(activeDeductions.reduce((s, d) => s + d.amount, 0))}
                 </span>
@@ -668,8 +686,8 @@ export default function DepositSettlementClient({
 
         {canAddDeductions && (
           <div className="border-t border-[rgba(196,154,60,0.1)] pt-4">
-            <p className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">Add Deduction</p>
-            {renderDeductionFields(() => { void addDeduction(); }, addingDeduction, '+ Add')}
+            <p className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-3">{t('dep_add_deduction')}</p>
+            {renderDeductionFields(() => { void addDeduction(); }, addingDeduction, t('dep_add_short'))}
           </div>
         )}
       </div>
@@ -677,11 +695,11 @@ export default function DepositSettlementClient({
       {/* Mark as paid */}
       {canMarkPaid && (
         <div className="bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] rounded-xl p-5">
-          <p className="font-semibold text-[#4ade80] text-sm mb-1">All parties agreed — ready to complete</p>
+          <p className="font-semibold text-[#4ade80] text-sm mb-1">{t('dep_ready_title')}</p>
           {isZeroRefund ? (
             <>
               <p className="text-[#4ade80] text-xs mb-4">
-                Agreed deductions cover the full deposit (refund due: RM 0.00). No transfer slip is required.
+                {t('dep_ready_zero_desc')}
               </p>
               <button
                 type="button"
@@ -689,13 +707,13 @@ export default function DepositSettlementClient({
                 disabled={uploadingProof}
                 className="inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-lg bg-[rgba(74,222,128,0.15)] border border-[rgba(74,222,128,0.3)] text-[#4ade80] hover:opacity-90 disabled:opacity-50"
               >
-                {uploadingProof ? 'Completing…' : 'Confirm RM 0.00 Settlement Complete'}
+                {uploadingProof ? t('dep_ready_completing') : t('dep_ready_zero_btn')}
               </button>
             </>
           ) : (
             <>
               <p className="text-[#4ade80] text-xs mb-4">
-                Refund {formatRM(refund.refundAmount)} to {tenantName} and upload proof of transfer.
+                {t('dep_ready_pay_desc')} ({formatRM(refund.refundAmount)} · {tenantName})
               </p>
               <input
                 ref={proofFileRef}
@@ -714,7 +732,7 @@ export default function DepositSettlementClient({
                     : 'bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] hover:opacity-90 cursor-pointer'
                 }`}
               >
-                {uploadingProof ? 'Uploading…' : 'Upload Payment Proof & Mark Paid'}
+                {uploadingProof ? t('dep_uploading') : t('dep_ready_pay_btn')}
               </label>
             </>
           )}
@@ -729,10 +747,16 @@ export default function DepositSettlementClient({
           </svg>
           <div className="space-y-2">
             <div>
-              <p className="font-semibold text-[#4ade80] text-sm">Deposit refund paid</p>
+              <p className="font-semibold text-[#4ade80] text-sm">{t('dep_paid_title')}</p>
               {refund.paidAt && (
                 <p className="text-[#4ade80] text-xs mt-0.5">
-                  Paid on {new Date(refund.paidAt).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' })}
+                  {t('dep_paid_on', {
+                    date: new Date(refund.paidAt).toLocaleDateString(locale, {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                    }),
+                  })}
                 </p>
               )}
             </div>
@@ -752,13 +776,13 @@ export default function DepositSettlementClient({
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                       src={refund.paidProofUrl}
-                      alt="Refund transfer proof"
+                      alt={t('dep_refund_proof_alt')}
                       className="h-full w-full object-cover"
                     />
                   )}
                 </a>
                 <a href={refund.paidProofUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-[#C49A3C] hover:underline">
-                  View proof ↗
+                  {t('dep_view_proof')}
                 </a>
               </div>
             )}
@@ -769,9 +793,9 @@ export default function DepositSettlementClient({
       {/* Disputed state */}
       {refund.status === 'DISPUTED' && (
         <div className="bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-xl p-5">
-          <p className="font-semibold text-[#f87171] text-sm">Dispute unresolved</p>
+          <p className="font-semibold text-[#f87171] text-sm">{t('dep_disputed_title')}</p>
           <p className="text-[#f87171] text-xs mt-1 leading-relaxed">
-            One or more deductions are disputed. You can revise the amount or reason for tenant re-review, withdraw the disputed deductions to reach agreement, or proceed to external mediation.
+            {t('dep_disputed_desc')}
           </p>
         </div>
       )}

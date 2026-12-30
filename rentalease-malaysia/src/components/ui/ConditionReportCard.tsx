@@ -8,6 +8,7 @@ import ConditionReviewActions from '@/components/ui/ConditionReviewActions';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { useToast } from '@/components/ui/ToastProvider';
 import { useT } from '@/components/providers/LanguageProvider';
+import { localeFor } from '@/lib/i18n';
 import { safeParseJson } from '@/lib/safeJson';
 import { formatMeterValue } from '@/lib/meterReadings';
 import {
@@ -51,23 +52,18 @@ interface Props {
   photos: Photo[];
   checklistItems: ChecklistItem[];
   currentUserId: string;
+  readOnly?: boolean;
 }
 
-const TYPE_LABELS: Record<string, string> = {
-  MOVE_IN: 'Move-In',
-  MOVE_OUT: 'Move-Out',
-  INSPECTION: 'Inspection',
-};
-
-const STATUS_BADGE: Record<string, { label: string; className: string }> = {
-  DRAFT: { label: 'Draft', className: 'bg-white/5 text-white/60' },
-  SUBMITTED: { label: 'Submitted', className: 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C]' },
-  PENDING_REVIEW: { label: 'Pending Review', className: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]' },
-  CORRECTION_REQUESTED: { label: 'Correction Requested', className: 'bg-[rgba(251,146,60,0.14)] text-[#fdba74]' },
-  COUNTER_EVIDENCE_ADDED: { label: 'Counter Evidence', className: 'bg-[rgba(196,154,60,0.14)] text-[#E8B84B]' },
-  ACCEPTED: { label: 'Accepted', className: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]' },
-  DISPUTED: { label: 'Disputed', className: 'bg-[rgba(248,113,113,0.1)] text-[#f87171]' },
-  LOCKED: { label: 'Locked', className: 'bg-white/10 text-white/70' },
+const STATUS_BADGE_CLASS: Record<string, string> = {
+  DRAFT: 'bg-white/5 text-white/60',
+  SUBMITTED: 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C]',
+  PENDING_REVIEW: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]',
+  CORRECTION_REQUESTED: 'bg-[rgba(251,146,60,0.14)] text-[#fdba74]',
+  COUNTER_EVIDENCE_ADDED: 'bg-[rgba(196,154,60,0.14)] text-[#E8B84B]',
+  ACCEPTED: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]',
+  DISPUTED: 'bg-[rgba(248,113,113,0.1)] text-[#f87171]',
+  LOCKED: 'bg-white/10 text-white/70',
 };
 
 function DeletePhotoButton({
@@ -81,6 +77,7 @@ function DeletePhotoButton({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const { t } = useT();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -91,16 +88,16 @@ function DeletePhotoButton({
       const res = await fetch(`/api/condition-reports/${reportId}/photos/${photoId}`, { method: 'DELETE' });
       const data = await safeParseJson<{ error?: string }>(res);
       if (!res.ok) {
-        const msg = data?.error ?? 'Failed to delete photo.';
+        const msg = data?.error ?? t('cond_delete_photo_err');
         onError(msg);
         toast.error(msg);
         return;
       }
       setConfirmOpen(false);
-      toast.success('Photo deleted.');
+      toast.success(t('cond_delete_photo_ok'));
       router.refresh();
     } catch {
-      const msg = 'Network error while deleting photo.';
+      const msg = t('cond_delete_photo_err');
       onError(msg);
       toast.error(msg);
     } finally {
@@ -118,17 +115,18 @@ function DeletePhotoButton({
           setConfirmOpen(true);
         }}
         disabled={isDeleting}
-        aria-label="Delete photo"
+        aria-label={t('cond_delete_photo_label')}
         className="absolute top-1 left-1 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white text-xs w-6 h-6 sm:w-5 sm:h-5 rounded-full flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10"
-        title="Delete photo"
+        title={t('cond_delete_photo_label')}
       >
         {isDeleting ? '...' : '×'}
       </button>
       <ConfirmModal
         open={confirmOpen}
-        title="Delete photo?"
-        description="Delete this condition photo? This cannot be undone."
-        confirmLabel="Delete Photo"
+        title={t('cond_delete_photo_title')}
+        description={t('cond_delete_photo_desc')}
+        confirmLabel={t('cond_delete_photo_confirm')}
+        cancelLabel={t('common_cancel')}
         tone="danger"
         busy={isDeleting}
         onConfirm={() => { void handleConfirmDelete(); }}
@@ -141,6 +139,7 @@ function DeletePhotoButton({
 function SubmitForReviewButton({ reportId }: { reportId: string }) {
   const router = useRouter();
   const toast = useToast();
+  const { t } = useT();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -151,15 +150,15 @@ function SubmitForReviewButton({ reportId }: { reportId: string }) {
       const res = await fetch(`/api/condition-reports/${reportId}/submit`, { method: 'PATCH' });
       const data = await safeParseJson<{ error?: string }>(res);
       if (!res.ok) {
-        const msg = data?.error ?? 'Failed to submit.';
+        const msg = data?.error ?? t('cond_submit_review_err');
         setError(msg);
         toast.error(msg);
         return;
       }
-      toast.success('Report submitted for review.');
+      toast.success(t('cond_submit_review_ok'));
       router.refresh();
     } catch {
-      const msg = 'Network error. Please try again.';
+      const msg = t('cond_submit_review_err');
       setError(msg);
       toast.error(msg);
     } finally {
@@ -175,7 +174,7 @@ function SubmitForReviewButton({ reportId }: { reportId: string }) {
         disabled={loading}
         className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] text-sm font-semibold px-5 py-2.5 rounded-lg transition-colors"
       >
-        {loading ? 'Submitting...' : 'Submit for Review'}
+        {loading ? t('cond_submit_review_loading') : t('cond_submit_review_btn')}
       </button>
       {error && <p className="text-[#f87171] text-xs mt-1">{error}</p>}
     </div>
@@ -222,14 +221,14 @@ function MeterReadingsSection({
       });
       const data = await safeParseJson<{ error?: string }>(res);
       if (!res.ok) {
-        toast.error(data?.error ?? 'Failed to save meter readings.');
+        toast.error(data?.error ?? t('cond_meter_err_save'));
         return;
       }
       toast.success(t('meter_saved'));
       setEditing(false);
       router.refresh();
     } catch {
-      toast.error('Network error while saving meter readings.');
+      toast.error(t('cond_meter_err_save'));
     } finally {
       setSaving(false);
     }
@@ -247,7 +246,7 @@ function MeterReadingsSection({
             onClick={() => setEditing(true)}
             className="text-xs font-medium text-[#E8B84B] hover:underline"
           >
-            {hasAnyValue ? 'Edit' : '+ Add readings'}
+            {hasAnyValue ? t('cond_meter_edit') : t('cond_meter_add')}
           </button>
         )}
       </div>
@@ -301,7 +300,7 @@ function MeterReadingsSection({
               disabled={saving}
               className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-3.5 py-1.5 text-xs font-semibold text-[#1C2740] disabled:opacity-50"
             >
-              {saving ? 'Saving…' : t('meter_save_btn')}
+              {saving ? t('cond_meter_saving') : t('meter_save_btn')}
             </button>
             <button
               type="button"
@@ -344,11 +343,11 @@ function MeterReadingsSection({
   );
 }
 
-function formatExifTime(iso: string | null | undefined): string | null {
+function formatExifTime(iso: string | null | undefined, locale: string): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString('en-MY', {
+  return date.toLocaleString(locale, {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -358,28 +357,47 @@ function formatExifTime(iso: string | null | undefined): string | null {
   });
 }
 
+function translateRoom(room: string, t: ReturnType<typeof useT>['t']): string {
+  const key = `cond_room_${room.replace(/\s+/g, '_')}`;
+  const translated = t(key as Parameters<typeof t>[0]);
+  return translated === key ? room : translated;
+}
+
 export default function ConditionReportCard({
   reportId, type, status, notes, correctionNote, counterNote,
   electricityMeterKwh = null, waterMeterM3 = null, meterNotes = null,
   createdAt, createdByName, createdByRole, createdById,
   reviewedAt, reviewedById, reviewedByName, photos, checklistItems, currentUserId,
+  readOnly = false,
 }: Props) {
-  const { t } = useT();
+  const { lang, t } = useT();
+  const locale = localeFor(lang);
   const [photoError, setPhotoError] = useState<string | null>(null);
 
   const isLocked = isConditionReportLocked(status);
   const isCreator = createdById === currentUserId;
-  const canReview = canReviewConditionReport({
-    status,
-    createdById,
-    reviewedById,
-    currentUserId,
-  });
-  const canSubmit = isCreator && ['DRAFT', 'CORRECTION_REQUESTED'].includes(status);
+  const canReview =
+    !readOnly &&
+    canReviewConditionReport({
+      status,
+      createdById,
+      reviewedById,
+      currentUserId,
+    });
+  const canSubmit = !readOnly && isCreator && ['DRAFT', 'CORRECTION_REQUESTED'].includes(status);
   const isCounterEvidenceReview = status === 'COUNTER_EVIDENCE_ADDED';
 
-  const badge = STATUS_BADGE[status] ?? { label: status, className: 'bg-white/5 text-white/60' };
-  const typeLabel = TYPE_LABELS[type] ?? type;
+  const badgeClass = STATUS_BADGE_CLASS[status] ?? 'bg-white/5 text-white/60';
+  const statusKey = `cond_status_${status}`;
+  const statusLabelText = t(statusKey as Parameters<typeof t>[0]);
+  const badgeLabel = statusLabelText === statusKey ? status : statusLabelText;
+  const typeKey = `cond_type_${type}`;
+  const typeText = t(typeKey as Parameters<typeof t>[0]);
+  const typeLabel = typeText === typeKey ? type : typeText;
+  const photoCountLabel =
+    photos.length === 1
+      ? t('cond_photo_count_one', { count: photos.length })
+      : t('cond_photo_count_other', { count: photos.length });
 
   const photosByRoom = photos.reduce<Record<string, Photo[]>>((acc, p) => {
     if (!acc[p.room]) acc[p.room] = [];
@@ -394,12 +412,12 @@ export default function ConditionReportCard({
     (Boolean(counterNote) || counterPhotos.length > 0);
 
   const formatDate = (dateStr: string) =>
-    new Date(dateStr).toLocaleDateString('en-MY', {
+    new Date(dateStr).toLocaleDateString(locale, {
       day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
     });
 
   const renderPhotoMeta = (photo: Photo) => {
-    const taken = formatExifTime(photo.capturedAt);
+    const taken = formatExifTime(photo.capturedAt, locale);
     if (!photo.caption && !taken && !photo.cameraModel) return null;
     return (
       <div className="mt-1 max-w-[112px] space-y-0.5">
@@ -431,10 +449,13 @@ export default function ConditionReportCard({
 
     return Object.keys(byRoom).sort().map((room) => (
       <div key={room}>
-        <p className="text-xs font-semibold text-white/50 uppercase tracking-wider mb-2">{room}</p>
+        <p className="text-xs font-semibold text-white/50 uppercase tracking-wider mb-2">
+          {translateRoom(room, t)}
+        </p>
         <div className="flex flex-wrap gap-3">
           {byRoom[room].map((photo) => {
             const canDelete =
+              !readOnly &&
               allowDelete &&
               canDeleteConditionPhoto({
                 status,
@@ -446,8 +467,8 @@ export default function ConditionReportCard({
               <div key={photo.id} className="group relative">
                 <a href={photo.imageUrl} target="_blank" rel="noopener noreferrer"
                   className="relative block w-28 h-28 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-90 transition-opacity"
-                  title={photo.caption ?? `${room} photo`}>
-                  <Image src={photo.imageUrl} alt={photo.caption ?? `${room} condition`}
+                  title={photo.caption ?? translateRoom(room, t)}>
+                  <Image src={photo.imageUrl} alt={photo.caption ?? translateRoom(room, t)}
                     fill unoptimized className="object-cover" sizes="112px" />
                 </a>
                 {canDelete && (
@@ -465,25 +486,31 @@ export default function ConditionReportCard({
   return (
     <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] overflow-hidden">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-[rgba(196,154,60,0.1)] flex items-center justify-between">
+      <div className="px-6 py-4 border-b border-[rgba(196,154,60,0.1)] flex items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <p className="font-semibold text-white text-sm">{typeLabel} Report</p>
-            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${badge.className}`}>
-              {badge.label}
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="font-semibold text-white text-sm">
+              {t('cond_report_heading', { type: typeLabel })}
+            </p>
+            <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${badgeClass}`}>
+              {badgeLabel}
             </span>
           </div>
           <p className="text-xs text-white/40 mt-0.5">
-            Created by {createdByName} ({createdByRole.toLowerCase()}) - {formatDate(createdAt)}
+            {t('cond_created_meta', {
+              name: createdByName,
+              role: createdByRole.toLowerCase(),
+              date: formatDate(createdAt),
+            })}
           </p>
         </div>
-        <p className="text-xs text-white/40">{photos.length} {photos.length === 1 ? 'photo' : 'photos'}</p>
+        <p className="text-xs text-white/40 shrink-0">{photoCountLabel}</p>
       </div>
 
       {/* Notes */}
       {notes && (
         <div className="px-6 py-3 bg-white/[0.03] border-b border-[rgba(196,154,60,0.1)]">
-          <p className="text-xs text-white/40 mb-1">Notes</p>
+          <p className="text-xs text-white/40 mb-1">{t('cond_notes_title')}</p>
           <p className="text-sm text-white/70">{notes}</p>
         </div>
       )}
@@ -500,7 +527,7 @@ export default function ConditionReportCard({
       {/* Correction note */}
       {correctionNote && (
         <div className="px-6 py-3 bg-[rgba(251,146,60,0.08)] border-b border-[rgba(251,146,60,0.25)]">
-          <p className="text-xs font-semibold text-[#fdba74] mb-1">Correction Requested</p>
+          <p className="text-xs font-semibold text-[#fdba74] mb-1">{t('cond_correction_title')}</p>
           <p className="text-sm text-white/80">{correctionNote}</p>
         </div>
       )}
@@ -528,23 +555,23 @@ export default function ConditionReportCard({
           <>
             <div>
               <p className="text-xs font-bold text-white/50 uppercase tracking-wider mb-3">
-                Original Evidence ({creatorPhotos.length} photos)
+                {t('cond_original_evidence', { count: creatorPhotos.length })}
               </p>
               <div className="space-y-4">
                 {creatorPhotos.length > 0 ? (
                   renderPhotoGrid(creatorPhotos, false)
                 ) : (
-                  <p className="text-xs text-white/40">No original photos.</p>
+                  <p className="text-xs text-white/40">{t('cond_no_original_photos')}</p>
                 )}
               </div>
             </div>
             <div className="border-t border-[rgba(248,113,113,0.25)] pt-4">
               <p className="text-xs font-bold text-[#f87171] uppercase tracking-wider mb-3">
-                Counter Evidence ({counterPhotos.length} photos)
+                {t('cond_counter_evidence', { count: counterPhotos.length })}
               </p>
               {counterNote && (
                 <div className="bg-[rgba(248,113,113,0.08)] rounded-lg px-4 py-3 mb-3">
-                  <p className="text-xs text-[#f87171] font-medium mb-1">Counter note</p>
+                  <p className="text-xs text-[#f87171] font-medium mb-1">{t('cond_counter_note_label')}</p>
                   <p className="text-sm text-[#f87171]">{counterNote}</p>
                 </div>
               )}
@@ -557,16 +584,19 @@ export default function ConditionReportCard({
           </>
         ) : photos.length === 0 ? (
           <div className="text-center py-8">
-            <p className="text-white/50 text-sm">No photos uploaded yet</p>
+            <p className="text-white/50 text-sm">{t('cond_no_photos_yet')}</p>
           </div>
         ) : (
           <div className="space-y-4">
             {Object.keys(photosByRoom).sort().map((room) => (
               <div key={room}>
-                <p className="text-xs font-semibold text-white/50 uppercase tracking-wider mb-2">{room}</p>
+                <p className="text-xs font-semibold text-white/50 uppercase tracking-wider mb-2">
+                  {translateRoom(room, t)}
+                </p>
                 <div className="flex flex-wrap gap-3">
                   {photosByRoom[room].map((photo) => {
                     const canDelete =
+                      !readOnly &&
                       !isLocked &&
                       canDeleteConditionPhoto({
                         status,
@@ -578,12 +608,12 @@ export default function ConditionReportCard({
                       <div key={photo.id} className="group relative">
                         <a href={photo.imageUrl} target="_blank" rel="noopener noreferrer"
                           className="relative block w-28 h-28 rounded-lg overflow-hidden border border-[rgba(196,154,60,0.15)] hover:opacity-90 transition-opacity"
-                          title={photo.caption ?? `${room} photo`}>
-                          <Image src={photo.imageUrl} alt={photo.caption ?? `${room} condition`}
+                          title={photo.caption ?? translateRoom(room, t)}>
+                          <Image src={photo.imageUrl} alt={photo.caption ?? translateRoom(room, t)}
                             fill unoptimized className="object-cover" sizes="112px" />
                           {photo.uploadedById !== createdById && (
                             <div className="absolute top-1 right-1 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740] text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                              Other party
+                              {t('cond_other_party_badge')}
                             </div>
                           )}
                         </a>
@@ -608,26 +638,30 @@ export default function ConditionReportCard({
             <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
-            <span>Accepted by {reviewedByName} on {formatDate(reviewedAt)}</span>
+            <span>
+              {t('cond_footer_accepted', { name: reviewedByName ?? '', date: formatDate(reviewedAt) })}
+            </span>
           </div>
         )}
 
         {status === 'DISPUTED' && reviewedAt && (
           <div className="flex items-center gap-2 text-[#f87171] text-sm">
-            <span>Disputed - counter evidence submitted by {reviewedByName} on {formatDate(reviewedAt)}</span>
+            <span>
+              {t('cond_footer_disputed', { name: reviewedByName ?? '', date: formatDate(reviewedAt) })}
+            </span>
           </div>
         )}
 
         {status === 'COUNTER_EVIDENCE_ADDED' && reviewedAt && (
           <div className="mb-3 text-sm text-[#E8B84B]">
-            Counter evidence submitted by {reviewedByName} on {formatDate(reviewedAt)}.
+            {t('cond_footer_counter', { name: reviewedByName ?? '', date: formatDate(reviewedAt) })}
           </div>
         )}
 
         {canSubmit && <SubmitForReviewButton reportId={reportId} />}
 
         {isCreator && ['SUBMITTED', 'PENDING_REVIEW'].includes(status) && (
-          <p className="text-xs text-white/40">Waiting for the other party to review.</p>
+          <p className="text-xs text-white/40">{t('cond_footer_waiting')}</p>
         )}
 
         {canReview && (

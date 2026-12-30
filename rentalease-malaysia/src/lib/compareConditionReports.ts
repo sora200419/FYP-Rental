@@ -19,6 +19,8 @@ export type ComparisonResult = {
   moveOutOnly: RoomGroup[]
 }
 
+import { t, type Language } from '@/lib/i18n'
+
 export type MoveInBaselineWarning = {
   tone: 'danger'
   title: string
@@ -27,8 +29,17 @@ export type MoveInBaselineWarning = {
 
 export function getMoveInBaselineWarning(
   moveInStatus: string,
+  lang: Language = 'en',
 ): MoveInBaselineWarning | null {
   if (moveInStatus !== 'DISPUTED') return null
+
+  if (lang === 'ms') {
+    return {
+      tone: 'danger',
+      title: t('cond_cmp_baseline_warn_title', 'ms'),
+      message: t('cond_cmp_baseline_warn_desc', 'ms'),
+    }
+  }
 
   return {
     tone: 'danger',

@@ -534,6 +534,7 @@ export default async function LandlordPaymentsPage({
         totalPages={meta.totalPages}
         total={meta.total}
         itemLabel="payments"
+        lang={lang}
       />
     </div>
   );

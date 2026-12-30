@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props {
   activeTab: 'pending' | 'verified';
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export default function AdminTabBar({ activeTab, pendingCount, verifiedCount }: Props) {
+  const { t } = useT();
   const base = 'px-4 py-2 text-sm font-medium rounded-lg transition-colors';
   const active = 'bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740]';
   const inactive = 'text-white/60 hover:bg-white/5';
@@ -19,13 +21,13 @@ export default function AdminTabBar({ activeTab, pendingCount, verifiedCount }: 
         href="?tab=pending"
         className={`${base} ${activeTab === 'pending' ? active : inactive}`}
       >
-        Pending ({pendingCount})
+        {t('adm_tab_pending', { count: pendingCount })}
       </Link>
       <Link
         href="?tab=verified"
         className={`${base} ${activeTab === 'verified' ? active : inactive}`}
       >
-        Verified ({verifiedCount})
+        {t('adm_tab_verified', { count: verifiedCount })}
       </Link>
     </div>
   );
@@ -36,6 +38,7 @@ interface AdminNavProps {
 }
 
 export function AdminNav({ active }: AdminNavProps) {
+  const { t } = useT();
   const base = 'px-4 py-2 text-sm font-medium rounded-lg transition-colors';
   const activeClass = 'bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740]';
   const inactiveClass = 'text-white/60 hover:bg-white/5';
@@ -43,16 +46,16 @@ export function AdminNav({ active }: AdminNavProps) {
   return (
     <div className="flex gap-2 mb-6">
       <a href="/dashboard/admin/kyc" className={`${base} ${active === 'kyc' ? activeClass : inactiveClass}`}>
-        KYC
+        {t('adm_nav_kyc')}
       </a>
       <a href="/dashboard/admin/properties" className={`${base} ${active === 'properties' ? activeClass : inactiveClass}`}>
-        Properties
+        {t('adm_nav_properties')}
       </a>
       <a href="/dashboard/admin/users" className={`${base} ${active === 'users' ? activeClass : inactiveClass}`}>
-        Users
+        {t('adm_nav_users')}
       </a>
       <a href="/dashboard/admin/audit-log" className={`${base} ${active === 'audit-log' ? activeClass : inactiveClass}`}>
-        Audit Log
+        {t('adm_nav_audit')}
       </a>
     </div>
   );

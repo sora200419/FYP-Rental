@@ -1,5 +1,6 @@
 'use client';
 
+import { useT } from '@/components/providers/LanguageProvider';
 import { WizardStepLayout, FieldGroup, RadioOption, NumberInput } from './WizardStepLayout';
 import type { WizardFormData } from './WizardTypes';
 
@@ -7,13 +8,6 @@ interface Props {
   data: WizardFormData;
   onChange: (updates: Partial<WizardFormData>) => void;
 }
-
-const RESPONSIBLE_OPTIONS = [
-  { value: 'TENANT', label: 'Tenant pays' },
-  { value: 'LANDLORD', label: 'Landlord pays' },
-  { value: 'SPLIT', label: 'Split equally' },
-  { value: 'DEPENDS', label: 'Depends on cause' },
-];
 
 function ResponsibleGroup({
   label,
@@ -26,11 +20,19 @@ function ResponsibleGroup({
   data: WizardFormData;
   onChange: (updates: Partial<WizardFormData>) => void;
 }) {
+  const { t } = useT();
+  const options = [
+    { value: 'TENANT', label: t('wiz_s4_resp_tenant') },
+    { value: 'LANDLORD', label: t('wiz_s4_resp_landlord') },
+    { value: 'SPLIT', label: t('wiz_s4_resp_split') },
+    { value: 'DEPENDS', label: t('wiz_s4_resp_cause') },
+  ];
+
   return (
     <div className="border border-[rgba(196,154,60,0.15)] rounded-lg p-4">
       <p className="text-sm font-semibold text-white/70 mb-3">{label}</p>
       <div className="grid grid-cols-2 gap-2">
-        {RESPONSIBLE_OPTIONS.map((opt) => (
+        {options.map((opt) => (
           <button
             key={opt.value}
             type="button"
@@ -50,13 +52,15 @@ function ResponsibleGroup({
 }
 
 export function Step4Maintenance({ data, onChange }: Props) {
+  const { t } = useT();
+
   return (
     <WizardStepLayout
       step={4}
-      title="Maintenance & Repairs"
-      description="Specify who is responsible for different types of repairs and maintenance."
+      title={t('wiz_s4_title')}
+      description={t('wiz_s4_desc')}
     >
-      <FieldGroup label="Minor Repair Threshold" help="Repairs under this amount are the tenant's responsibility.">
+      <FieldGroup label={t('wiz_s4_threshold_label')} help={t('wiz_s4_threshold_help')}>
         <NumberInput
           value={data.minorRepairThreshold}
           onChange={(v) => onChange({ minorRepairThreshold: v ?? 200 })}
@@ -66,34 +70,34 @@ export function Step4Maintenance({ data, onChange }: Props) {
         />
       </FieldGroup>
 
-      <FieldGroup label="Repair Responsibility Matrix">
+      <FieldGroup label={t('wiz_s4_title')}>
         <div className="space-y-3">
           <ResponsibleGroup
-            label={`Minor repairs (under RM ${data.minorRepairThreshold})`}
+            label={t('wiz_s4_matrix_minor', { amount: data.minorRepairThreshold })}
             field="minorRepairResponsible"
             data={data}
             onChange={onChange}
           />
           <ResponsibleGroup
-            label="Plumbing repairs"
+            label={t('wiz_s4_matrix_plumbing')}
             field="plumbingResponsible"
             data={data}
             onChange={onChange}
           />
           <ResponsibleGroup
-            label="Electrical repairs"
+            label={t('wiz_s4_matrix_electrical')}
             field="electricalResponsible"
             data={data}
             onChange={onChange}
           />
           <ResponsibleGroup
-            label="Appliance repairs (landlord-provided)"
+            label={t('wiz_s4_matrix_appliance')}
             field="applianceResponsible"
             data={data}
             onChange={onChange}
           />
           <ResponsibleGroup
-            label="Structural damage"
+            label={t('wiz_s4_matrix_structural')}
             field="structuralResponsible"
             data={data}
             onChange={onChange}
@@ -101,13 +105,13 @@ export function Step4Maintenance({ data, onChange }: Props) {
         </div>
       </FieldGroup>
 
-      <FieldGroup label="Urgent Repair Response Time" help="Landlord's commitment to respond to urgent issues.">
+      <FieldGroup label={t('wiz_s4_urgent_label')} help={t('wiz_s4_urgent_help')}>
         <div className="space-y-2">
           {[
-            { value: '24H', label: 'Within 24 hours' },
-            { value: '48H', label: 'Within 48 hours' },
-            { value: '72H', label: 'Within 72 hours' },
-            { value: '7D', label: 'Within 7 days' },
+            { value: '24H', label: t('wiz_s4_sla_24') },
+            { value: '48H', label: t('wiz_s4_sla_48') },
+            { value: '72H', label: t('wiz_s4_sla_72') },
+            { value: '7D', label: t('wiz_s4_sla_7d') },
           ].map((opt) => (
             <RadioOption
               key={opt.value}

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props {
   reportId: string;
@@ -15,6 +16,7 @@ export default function ConditionReviewActions({
   mode = 'initial-review',
 }: Props) {
   const router = useRouter();
+  const { t } = useT();
   const [activeAction, setActiveAction] = useState<Action>(null);
   const [correctionNote, setCorrectionNote] = useState('');
   const [counterNote, setCounterNote] = useState('');
@@ -30,13 +32,13 @@ export default function ConditionReviewActions({
         method: 'PATCH',
       });
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? 'Failed to accept.');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ?? t('cond_rev_err_failed'));
         return;
       }
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('cond_rev_err_failed'));
     } finally {
       setLoading(false);
     }
@@ -44,7 +46,7 @@ export default function ConditionReviewActions({
 
   const handleRequestCorrection = async () => {
     if (!correctionNote.trim()) {
-      setError('Please describe what needs to be corrected.');
+      setError(t('cond_rev_err_note'));
       return;
     }
     setLoading(true);
@@ -59,13 +61,13 @@ export default function ConditionReviewActions({
         },
       );
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? 'Failed to request correction.');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ?? t('cond_rev_err_failed'));
         return;
       }
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('cond_rev_err_failed'));
     } finally {
       setLoading(false);
     }
@@ -84,13 +86,13 @@ export default function ConditionReviewActions({
         },
       );
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? 'Failed to submit counter evidence.');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ?? t('cond_rev_err_failed'));
         return;
       }
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('cond_rev_err_failed'));
     } finally {
       setLoading(false);
     }
@@ -108,13 +110,13 @@ export default function ConditionReviewActions({
         },
       );
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? 'Failed to mark disputed.');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ?? t('cond_rev_err_failed'));
         return;
       }
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('cond_rev_err_failed'));
     } finally {
       setLoading(false);
     }
@@ -124,30 +126,28 @@ export default function ConditionReviewActions({
     <div className="space-y-3">
       <p className="text-sm font-medium text-white/70">
         {mode === 'counter-review'
-          ? 'Review the counter evidence and choose an action:'
-          : 'Review this report and choose an action:'}
+          ? t('cond_rev_prompt_counter')
+          : t('cond_rev_prompt_initial')}
       </p>
 
       <div className="rounded-lg border border-[rgba(74,222,128,0.25)] bg-[rgba(74,222,128,0.08)] p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-[#4ade80]">
               {mode === 'counter-review'
-                ? 'Accept Counter Evidence'
-                : 'Accept Report'}
+                ? t('cond_rev_accept_counter_title')
+                : t('cond_rev_accept_title')}
             </p>
             <p className="mt-0.5 text-xs text-[#4ade80]">
-              {mode === 'counter-review'
-                ? 'Confirms you reviewed the counter evidence and agree to close this record.'
-                : 'Confirms you reviewed the evidence and agree with the documented condition.'}
+              {t('cond_rev_accept_desc')}
             </p>
           </div>
           <button
-            onClick={handleAccept}
+            onClick={() => { void handleAccept(); }}
             disabled={loading}
-            className="ml-4 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50"
+            className="ml-4 shrink-0 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50"
           >
-            {loading && activeAction === 'accept' ? 'Accepting...' : 'Accept'}
+            {loading && activeAction === 'accept' ? t('cond_rev_accepting') : t('cond_rev_accept_btn')}
           </button>
         </div>
       </div>
@@ -155,13 +155,13 @@ export default function ConditionReviewActions({
       {mode === 'initial-review' && (
         <>
           <div className="rounded-lg border border-[rgba(251,191,36,0.25)] bg-[rgba(251,191,36,0.08)] p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-[#E8B84B]">
-                  Request Correction
+                  {t('cond_rev_correction_title')}
                 </p>
                 <p className="mt-0.5 text-xs text-[#E8B84B]">
-                  Ask the creator to add missing or clearer evidence.
+                  {t('cond_rev_correction_desc')}
                 </p>
               </div>
               <button
@@ -170,9 +170,9 @@ export default function ConditionReviewActions({
                     activeAction === 'correction' ? null : 'correction',
                   )
                 }
-                className="ml-4 rounded-lg border border-amber-400 px-4 py-2 text-sm font-medium text-[#E8B84B] transition-colors hover:bg-[rgba(251,191,36,0.08)]"
+                className="ml-4 shrink-0 rounded-lg border border-amber-400 px-4 py-2 text-sm font-medium text-[#E8B84B] transition-colors hover:bg-[rgba(251,191,36,0.08)]"
               >
-                Request
+                {t('cond_rev_correction_toggle')}
               </button>
             </div>
             {activeAction === 'correction' && (
@@ -180,41 +180,40 @@ export default function ConditionReviewActions({
                 <textarea
                   value={correctionNote}
                   onChange={(e) => setCorrectionNote(e.target.value)}
-                  placeholder="e.g. Missing bathroom photos. The wall photo is too blurry."
+                  placeholder={t('cond_rev_correction_ph')}
                   rows={3}
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white transition-colors placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0"
                 />
                 <button
-                  onClick={handleRequestCorrection}
+                  onClick={() => { void handleRequestCorrection(); }}
                   disabled={loading}
                   className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-amber-700 disabled:opacity-50"
                 >
                   {loading && activeAction === 'correction'
-                    ? 'Sending...'
-                    : 'Send Request'}
+                    ? t('cond_rev_correction_sending')
+                    : t('cond_rev_correction_send')}
                 </button>
               </div>
             )}
           </div>
 
           <div className="rounded-lg border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] p-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-[#f87171]">
-                  Add Counter Evidence
+                  {t('cond_rev_counter_title')}
                 </p>
                 <p className="mt-0.5 text-xs text-[#f87171]">
-                  Upload your own photos with Add Photos, then submit a note
-                  explaining your disagreement.
+                  {t('cond_rev_counter_desc')}
                 </p>
               </div>
               <button
                 onClick={() =>
                   setActiveAction(activeAction === 'counter' ? null : 'counter')
                 }
-                className="ml-4 rounded-lg border border-[rgba(248,113,113,0.25)] px-4 py-2 text-sm font-medium text-[#f87171] transition-colors hover:bg-[rgba(248,113,113,0.08)]"
+                className="ml-4 shrink-0 rounded-lg border border-[rgba(248,113,113,0.25)] px-4 py-2 text-sm font-medium text-[#f87171] transition-colors hover:bg-[rgba(248,113,113,0.08)]"
               >
-                Dispute
+                {t('cond_rev_counter_toggle')}
               </button>
             </div>
             {activeAction === 'counter' && (
@@ -222,18 +221,18 @@ export default function ConditionReviewActions({
                 <textarea
                   value={counterNote}
                   onChange={(e) => setCounterNote(e.target.value)}
-                  placeholder="e.g. The wall damage shown was pre-existing when I moved in."
+                  placeholder={t('cond_rev_counter_ph')}
                   rows={3}
                   className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white transition-colors placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0"
                 />
                 <button
-                  onClick={handleCounterEvidence}
+                  onClick={() => { void handleCounterEvidence(); }}
                   disabled={loading}
                   className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
                 >
                   {loading && activeAction === 'counter'
-                    ? 'Submitting...'
-                    : 'Submit Counter Evidence'}
+                    ? t('cond_rev_counter_sending')
+                    : t('cond_rev_counter_send')}
                 </button>
               </div>
             )}
@@ -243,24 +242,23 @@ export default function ConditionReviewActions({
 
       {mode === 'counter-review' && (
         <div className="rounded-lg border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] p-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-[#f87171]">
-                Keep Disputed
+                {t('cond_rev_keep_title')}
               </p>
               <p className="mt-0.5 text-xs text-[#f87171]">
-                Close this report as unresolved after reviewing the counter
-                evidence.
+                {t('cond_rev_keep_desc')}
               </p>
             </div>
             <button
-              onClick={handleFinalizeDispute}
+              onClick={() => { void handleFinalizeDispute(); }}
               disabled={loading}
-              className="ml-4 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
+              className="ml-4 shrink-0 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
             >
               {loading && activeAction === 'counter'
-                ? 'Marking...'
-                : 'Mark Disputed'}
+                ? t('cond_rev_keeping')
+                : t('cond_rev_keep_btn')}
             </button>
           </div>
         </div>

@@ -9,6 +9,7 @@ import { attachEvidencePhotosToDeductions } from '@/lib/depositSettlementWorkflo
 import { hasCalendarDatePassedInMalaysia } from '@/lib/malaysiaTime';
 import { isZeroDeposit } from '@/lib/tenancyLifecycle';
 import { conditionPhotoFileHref, isPdfAssetUrl, refundProofFileHref } from '@/lib/privateFiles';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function DepositSettlementPage({
   params,
@@ -17,6 +18,7 @@ export default async function DepositSettlementPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -64,60 +66,62 @@ export default async function DepositSettlementPage({
     })) ?? [];
 
   const warnings: string[] = [];
-  if (!moveInReport) warnings.push('No move-in report exists. Baseline evidence is missing.');
-  else if (moveInStatus !== 'ACCEPTED') warnings.push(`Move-in report is not accepted (status: ${moveInStatus}). Baseline evidence may be disputed.`);
-  if (!moveOutReport) warnings.push('No move-out report exists. Deduction evidence is missing.');
-  else if (moveOutStatus === 'DISPUTED') warnings.push('Move-out report is disputed. Review counter evidence before confirming deductions.');
+  if (!moveInReport) warnings.push(t('dep_warn_missing_movein', lang));
+  else if (moveInStatus !== 'ACCEPTED')
+    warnings.push(t('dep_warn_unaccepted_movein', lang, { status: moveInStatus ?? '' }));
+  if (!moveOutReport) warnings.push(t('dep_warn_missing_moveout', lang));
+  else if (moveOutStatus === 'DISPUTED') warnings.push(t('dep_warn_disputed_moveout', lang));
 
   const zeroDeposit = isZeroDeposit(tenancy.depositAmount);
   const tenancyNotEndedYet =
     tenancy.status === 'ACTIVE' && !hasCalendarDatePassedInMalaysia(tenancy.endDate);
+  const depositFormatted = `RM ${Number(tenancy.depositAmount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
 
   return (
     <div className="max-w-2xl">
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href="/dashboard/landlord/tenancies" className="hover:text-[#C49A3C] transition-colors">
-          Tenancies
+          {t('nav_tenancies', lang)}
         </Link>
         <span>/</span>
         <Link href={`/dashboard/landlord/tenancies/${id}`} className="hover:text-[#C49A3C] transition-colors">
           {tenancy.room.property.address} — {tenancy.room.label}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Deposit Settlement</span>
+        <span className="text-white/70 font-medium">{t('dep_breadcrumb', lang)}</span>
       </div>
 
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">Deposit Settlement</h1>
+        <h1 className="text-2xl font-bold text-white">{t('dep_title', lang)}</h1>
         <p className="text-white/50 text-sm mt-1">
-          Security deposit: RM {Number(tenancy.depositAmount).toLocaleString('en-MY', { minimumFractionDigits: 2 })} · Tenant: {tenantDisplayName}
+          {t('dep_subtitle', lang, { amount: depositFormatted, tenant: tenantDisplayName })}
         </p>
       </div>
 
       {zeroDeposit ? (
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
-          <p className="font-semibold text-white">No security deposit required (RM 0.00)</p>
+          <p className="font-semibold text-white">{t('dep_zero_title', lang)}</p>
           <p className="text-sm text-white/50 mt-1">
-            This tenancy does not hold a security deposit, so no deposit refund settlement is needed.
+            {t('dep_zero_desc', lang)}
           </p>
           <Link
             href={`/dashboard/landlord/tenancies/${id}`}
             className="inline-block mt-4 text-sm font-semibold text-[#C49A3C] hover:underline"
           >
-            ← Back to tenancy
+            {t('dep_back_tenancy', lang)}
           </Link>
         </div>
       ) : tenancyNotEndedYet ? (
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
-          <p className="font-semibold text-white">Tenancy has not ended yet</p>
+          <p className="font-semibold text-white">{t('dep_not_ended_title', lang)}</p>
           <p className="text-sm text-white/50 mt-1">
-            Deposit settlement can only be initiated after the tenancy ends or is terminated.
+            {t('dep_not_ended_desc', lang)}
           </p>
           <Link
             href={`/dashboard/landlord/tenancies/${id}`}
             className="inline-block mt-4 text-sm font-semibold text-[#C49A3C] hover:underline"
           >
-            ← Back to tenancy
+            {t('dep_back_tenancy', lang)}
           </Link>
         </div>
       ) : (

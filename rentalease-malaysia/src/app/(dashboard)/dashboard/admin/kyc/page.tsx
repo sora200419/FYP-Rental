@@ -9,6 +9,7 @@ import AdminKycActions from './AdminKycActions';
 import { formatMalaysianIcInput } from '@/lib/icRedaction';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
+import { localeFor, t, toLanguage } from '@/lib/i18n';
 
 export default async function AdminKycPage({
   searchParams,
@@ -17,6 +18,8 @@ export default async function AdminKycPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
+  const lang = toLanguage(session.user.language);
+  const locale = localeFor(lang);
 
   const params = await searchParams;
   const requestedPage = parsePageParam(params.page);
@@ -44,15 +47,15 @@ export default async function AdminKycPage({
     <div className="max-w-4xl">
       <AdminNav active="kyc" />
       <PageHeader
-        eyebrow="Admin"
-        title="KYC Review"
-        description="Review identity verification submissions. Compare the MyKad IC number, photos, and selfie to approve or reject."
+        eyebrow={t('adm_eyebrow', lang)}
+        title={t('adm_kyc_title', lang)}
+        description={t('adm_kyc_desc', lang)}
       />
 
       {submissions.length === 0 ? (
         <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-12 text-center">
-          <p className="font-semibold text-white/70">No pending submissions</p>
-          <p className="mt-1 text-sm text-white/40">New KYC submissions will appear here.</p>
+          <p className="font-semibold text-white/70">{t('adm_kyc_empty_title', lang)}</p>
+          <p className="mt-1 text-sm text-white/40">{t('adm_kyc_empty_desc', lang)}</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -62,24 +65,28 @@ export default async function AdminKycPage({
                 <p className="font-semibold text-white">{sub.user.name}</p>
                 <p className="text-xs text-white/50">{sub.user.email}</p>
                 <p className="mt-1 text-xs font-mono text-[#E8B84B]">
-                  Registered IC:{' '}
+                  {t('adm_kyc_registered_ic', lang)}{' '}
                   {sub.user.icNumber
                     ? formatMalaysianIcInput(sub.user.icNumber, null).formatted
-                    : 'Not provided'}
+                    : t('adm_kyc_not_provided', lang)}
                 </p>
                 <p className="mt-0.5 text-xs text-white/40">
-                  {sub.user.role} · Submitted{' '}
-                  {new Date(sub.submittedAt).toLocaleDateString('en-MY', {
-                    day: 'numeric', month: 'short', year: 'numeric',
+                  {sub.user.role} ·{' '}
+                  {t('adm_kyc_submitted', lang, {
+                    date: new Date(sub.submittedAt).toLocaleDateString(locale, {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    }),
                   })}
                 </p>
               </div>
 
                 <div className="mb-4 grid grid-cols-3 gap-3">
                   {[
-                    { href: kycImageHref(sub.id, 'front'), label: 'IC Front' },
-                    { href: kycImageHref(sub.id, 'back'), label: 'IC Back' },
-                    { href: kycImageHref(sub.id, 'selfie'), label: 'Selfie' },
+                    { href: kycImageHref(sub.id, 'front'), label: t('adm_kyc_ic_front', lang) },
+                    { href: kycImageHref(sub.id, 'back'), label: t('adm_kyc_ic_back', lang) },
+                    { href: kycImageHref(sub.id, 'selfie'), label: t('adm_kyc_selfie', lang) },
                   ].map(({ href, label }) => (
                     <a key={label} href={href} target="_blank" rel="noreferrer" className="group block">
                       <div className="relative aspect-[4/3] overflow-hidden rounded-lg border border-[rgba(196,154,60,0.15)] bg-[#0f172a]">
@@ -104,7 +111,8 @@ export default async function AdminKycPage({
         page={pagination.page}
         totalPages={pagination.totalPages}
         total={pagination.total}
-        itemLabel="submissions"
+        itemLabel={t('adm_kyc_items', lang)}
+        lang={lang}
       />
     </div>
   );

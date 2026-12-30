@@ -1,5 +1,6 @@
 'use client';
 
+import { useT } from '@/components/providers/LanguageProvider';
 import { WizardStepLayout, FieldGroup, RadioOption, NumberInput, CheckboxGroup } from './WizardStepLayout';
 import type { WizardFormData } from './WizardTypes';
 
@@ -9,25 +10,27 @@ interface Props {
 }
 
 export function Step3Financial({ data, onChange }: Props) {
+  const { t } = useT();
+
   return (
     <WizardStepLayout
       step={3}
-      title="Financial Terms"
-      description="Define rent payment schedule, late fees, and increase terms."
+      title={t('wiz_s3_title')}
+      description={t('wiz_s3_desc')}
     >
-      <FieldGroup label="Rent Due Day" help="Which day of the month is rent due?">
+      <FieldGroup label={t('wiz_s3_due_label')} help={t('wiz_s3_due_help')}>
         <div className="flex items-center gap-3">
           <NumberInput
             value={data.rentDueDay}
             onChange={(v) => onChange({ rentDueDay: v ?? 1 })}
             min={1}
             max={28}
-            suffix="of each month"
+            suffix={t('wiz_s3_due_suffix')}
           />
         </div>
       </FieldGroup>
 
-      <FieldGroup label="Grace Period" help="How many days after the due date before a late penalty applies?">
+      <FieldGroup label={t('wiz_s3_grace_label')} help={t('wiz_s3_grace_help')}>
         <div className="flex gap-3 flex-wrap">
           {[0, 3, 7, 14].map((days) => (
             <button
@@ -40,62 +43,62 @@ export function Step3Financial({ data, onChange }: Props) {
                   : 'border-white/10 text-white/70 hover:border-white/10'
               }`}
             >
-              {days === 0 ? 'No grace period' : `${days} days`}
+              {days === 0 ? t('wiz_s3_grace_none') : t('wiz_s3_grace_days', { days })}
             </button>
           ))}
         </div>
       </FieldGroup>
 
-      <FieldGroup label="Late Payment Penalty" help="What happens if rent is paid after the grace period?">
+      <FieldGroup label={t('wiz_s3_penalty_label')} help={t('wiz_s3_penalty_help')}>
         <div className="space-y-2">
-          <RadioOption value="NONE" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label="No late penalty" />
-          <RadioOption value="FLAT" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label="Flat fee per late payment" />
-          <RadioOption value="PERCENTAGE" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label="Percentage of monthly rent" />
-          <RadioOption value="PER_DAY" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label="Daily accrual (per day overdue)" />
+          <RadioOption value="NONE" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label={t('wiz_s3_pen_none')} />
+          <RadioOption value="FLAT" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label={t('wiz_s3_pen_flat')} />
+          <RadioOption value="PERCENTAGE" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label={t('wiz_s3_pen_percent')} />
+          <RadioOption value="PER_DAY" current={data.latePenaltyType} onChange={(v) => onChange({ latePenaltyType: v })} label={t('wiz_s3_pen_daily')} />
         </div>
         {data.latePenaltyType !== 'NONE' && (
           <div className="mt-3 ml-7">
             <NumberInput
-              label={data.latePenaltyType === 'PERCENTAGE' ? 'Percentage (%)' : 'Amount (RM)'}
+              label={data.latePenaltyType === 'PERCENTAGE' ? t('wiz_s3_pen_pct_label') : t('wiz_s3_pen_amt_label')}
               value={data.latePenaltyAmount}
               onChange={(v) => onChange({ latePenaltyAmount: v })}
               min={0}
               prefix={data.latePenaltyType !== 'PERCENTAGE' ? 'RM' : undefined}
               suffix={data.latePenaltyType === 'PERCENTAGE' ? '%' : undefined}
-              placeholder="e.g. 50"
+              placeholder={t('wiz_s3_pen_ph')}
             />
           </div>
         )}
       </FieldGroup>
 
-      <FieldGroup label="Acceptable Payment Methods">
+      <FieldGroup label={t('wiz_s3_methods_label')}>
         <CheckboxGroup
           options={[
-            { value: 'BANK_TRANSFER', label: 'Bank transfer / online banking' },
-            { value: 'CASH', label: 'Cash' },
-            { value: 'EWALLET', label: 'E-wallet (Touch \'n Go, GrabPay, etc.)' },
+            { value: 'BANK_TRANSFER', label: t('wiz_s3_method_bank') },
+            { value: 'CASH', label: t('wiz_s3_method_cash') },
+            { value: 'EWALLET', label: t('wiz_s3_method_ewallet') },
           ]}
           selected={data.acceptablePaymentMethods}
           onChange={(v) => onChange({ acceptablePaymentMethods: v })}
         />
       </FieldGroup>
 
-      <FieldGroup label="Annual Rent Increase" help="Can the landlord increase rent during the tenancy?">
+      <FieldGroup label={t('wiz_s3_inc_label')} help={t('wiz_s3_inc_help')}>
         <div className="space-y-2">
-          <RadioOption value="NO_INCREASE" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label="No rent increase during this tenancy" />
-          <RadioOption value="FIXED_PERCENT" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label="Fixed annual percentage increase" />
-          <RadioOption value="MUTUAL_AGREEMENT" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label="By mutual written agreement only" />
+          <RadioOption value="NO_INCREASE" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label={t('wiz_s3_inc_none')} />
+          <RadioOption value="FIXED_PERCENT" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label={t('wiz_s3_inc_fixed')} />
+          <RadioOption value="MUTUAL_AGREEMENT" current={data.rentIncreaseTerms} onChange={(v) => onChange({ rentIncreaseTerms: v })} label={t('wiz_s3_inc_mutual')} />
         </div>
         {data.rentIncreaseTerms === 'FIXED_PERCENT' && (
           <div className="mt-3 ml-7">
             <NumberInput
-              label="Annual increase (%)"
+              label={t('wiz_s3_inc_pct_label')}
               value={data.rentIncreasePercent}
               onChange={(v) => onChange({ rentIncreasePercent: v })}
               min={0}
               max={20}
-              suffix="% per year"
-              placeholder="e.g. 5"
+              suffix={t('wiz_s3_inc_pct_suffix')}
+              placeholder={t('wiz_s3_inc_pct_ph')}
             />
           </div>
         )}

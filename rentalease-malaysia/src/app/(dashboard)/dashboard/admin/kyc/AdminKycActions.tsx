@@ -2,11 +2,13 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props { submissionId: string; }
 
 export default function AdminKycActions({ submissionId }: Props) {
   const router = useRouter();
+  const { t } = useT();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
@@ -20,14 +22,14 @@ export default function AdminKycActions({ submissionId }: Props) {
       if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('adm_kyc_err_failed'));
     } finally {
       setLoading(false);
     }
   }
 
   async function handleReject() {
-    if (!reason.trim()) { setError('Reason is required'); return; }
+    if (!reason.trim()) { setError(t('adm_kyc_err_reason')); return; }
     setLoading(true);
     setError(null);
     try {
@@ -40,7 +42,7 @@ export default function AdminKycActions({ submissionId }: Props) {
       setReason('');
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('adm_kyc_err_failed'));
     } finally {
       setLoading(false);
     }
@@ -54,18 +56,18 @@ export default function AdminKycActions({ submissionId }: Props) {
           <textarea
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Reason for rejection (required)"
+            placeholder={t('adm_kyc_reason_ph')}
             rows={2}
             className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors"
           />
           <div className="flex gap-2">
             <button onClick={() => { setRejecting(false); setReason(''); setError(null); }}
               className="rounded-lg border border-white/10 px-4 py-2 text-sm text-white/60 hover:bg-white/5">
-              Cancel
+              {t('common_cancel')}
             </button>
             <button onClick={handleReject} disabled={loading}
               className="rounded-lg bg-[rgba(248,113,113,0.1)] border border-[rgba(248,113,113,0.25)] px-4 py-2 text-sm font-semibold text-[#f87171] hover:opacity-90 disabled:opacity-50">
-              {loading ? 'Rejecting…' : 'Confirm Reject'}
+              {loading ? t('adm_kyc_rejecting') : t('adm_kyc_confirm_reject')}
             </button>
           </div>
         </div>
@@ -73,11 +75,11 @@ export default function AdminKycActions({ submissionId }: Props) {
         <div className="flex gap-2">
           <button onClick={handleApprove} disabled={loading}
             className="rounded-lg bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] px-4 py-2 text-sm font-semibold text-[#4ade80] hover:opacity-90 disabled:opacity-50">
-            {loading ? 'Approving…' : 'Approve'}
+            {loading ? t('adm_kyc_approving') : t('adm_kyc_approve')}
           </button>
           <button onClick={() => { setRejecting(true); setError(null); }} disabled={loading}
             className="rounded-lg border border-[rgba(248,113,113,0.25)] px-4 py-2 text-sm font-semibold text-[#f87171] hover:bg-[rgba(248,113,113,0.08)]">
-            Reject
+            {t('adm_kyc_reject')}
           </button>
         </div>
       )}

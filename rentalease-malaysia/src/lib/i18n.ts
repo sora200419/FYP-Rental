@@ -16,11 +16,17 @@
  * messagesMs enforces this, so a missing translation is a compile error.
  * Count-dependent English strings come in `_one` / `_other` pairs; use tc().
  *
- * Coverage: the dashboard shell, notifications, banners, status labels,
- * dashboards, the tenant tenancy pages and messages. Deeper pages (agreement
- * viewer, condition reports, deposit settlement, admin tools) are still
- * English-only.
+ * Coverage: landing, public /verify, auth screens, dashboard shell,
+ * notifications, banners, status labels, dashboards, payments, maintenance,
+ * agreement viewer/editor/actions, 6-step policy wizard, condition reports,
+ * deposit settlement, admin tools, and corporate occupant read-only views.
  */
+
+import { agreementEn, agreementMs } from './i18n/agreement';
+import { wizardEn, wizardMs } from './i18n/wizard';
+import { conditionsEn, conditionsMs } from './i18n/conditions';
+import { depositEn, depositMs } from './i18n/deposit';
+import { adminEn, adminMs } from './i18n/admin';
 
 export type Language = 'en' | 'ms';
 
@@ -503,6 +509,12 @@ export const messagesEn = {
   common_save: 'Save',
   common_close: 'Close',
   common_delete: 'Delete',
+
+  ...agreementEn,
+  ...wizardEn,
+  ...conditionsEn,
+  ...depositEn,
+  ...adminEn,
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof messagesEn;
@@ -989,6 +1001,12 @@ export const messagesMs: Record<MessageKey, string> = {
   common_save: 'Simpan',
   common_close: 'Tutup',
   common_delete: 'Padam',
+
+  ...agreementMs,
+  ...wizardMs,
+  ...conditionsMs,
+  ...depositMs,
+  ...adminMs,
 };
 
 /** Narrows a stored language preference (a plain string) to a Language. */

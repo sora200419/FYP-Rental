@@ -8,12 +8,13 @@ import SuspendButton from '@/components/ui/SuspendButton';
 import DeleteUserButton from '@/components/ui/DeleteUserButton';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
+import { localeFor, t, toLanguage, type Language } from '@/lib/i18n';
 
-function getKycBadge(isVerified: boolean, kycStatus: string | null) {
-  if (isVerified) return { label: 'Verified', cls: 'bg-[rgba(74,222,128,0.12)] text-[#4ade80]' };
-  if (kycStatus === 'PENDING') return { label: 'Pending', cls: 'bg-[rgba(250,204,21,0.12)] text-[#facc15]' };
-  if (kycStatus === 'REJECTED') return { label: 'Rejected', cls: 'bg-[rgba(248,113,113,0.12)] text-[#f87171]' };
-  return { label: 'Unverified', cls: 'bg-white/8 text-white/50' };
+function getKycBadge(isVerified: boolean, kycStatus: string | null, lang: Language) {
+  if (isVerified) return { label: t('adm_btn_verified', lang), cls: 'bg-[rgba(74,222,128,0.12)] text-[#4ade80]' };
+  if (kycStatus === 'PENDING') return { label: t('adm_users_kyc_pending', lang), cls: 'bg-[rgba(250,204,21,0.12)] text-[#facc15]' };
+  if (kycStatus === 'REJECTED') return { label: t('adm_btn_rejected', lang), cls: 'bg-[rgba(248,113,113,0.12)] text-[#f87171]' };
+  return { label: t('adm_users_kyc_unverified', lang), cls: 'bg-white/8 text-white/50' };
 }
 
 export default async function AdminUsersPage({
@@ -23,6 +24,8 @@ export default async function AdminUsersPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
+  const lang = toLanguage(session.user.language);
+  const locale = localeFor(lang);
 
   const params = await searchParams;
   const q = params.q?.trim() ?? '';
@@ -95,22 +98,25 @@ export default async function AdminUsersPage({
       <AdminNav active="users" />
 
       <PageHeader
-        eyebrow="Admin"
-        title="User Management"
-        description="View, suspend, and remove user accounts."
+        eyebrow={t('adm_eyebrow', lang)}
+        title={t('adm_users_title', lang)}
+        description={t('adm_users_desc', lang)}
       />
 
       <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-3">
-        <StatCard label="Total users" value={totalCount} />
-        <StatCard label="Suspended" value={suspendedCount} tone={suspendedCount > 0 ? 'amber' : 'default'} />
-        <StatCard label="Breakdown" value={`${landlordCount}L · ${tenantCount}T`} />
+        <StatCard label={t('adm_total_users', lang)} value={totalCount} />
+        <StatCard label={t('adm_users_suspended', lang)} value={suspendedCount} tone={suspendedCount > 0 ? 'amber' : 'default'} />
+        <StatCard
+          label={t('adm_users_breakdown', lang)}
+          value={t('adm_users_breakdown_val', lang, { landlords: landlordCount, tenants: tenantCount })}
+        />
       </div>
 
       <form method="GET" className="mb-6 grid gap-3 rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-4 md:grid-cols-3">
         <input
           name="q"
           defaultValue={q}
-          placeholder="Search name or email"
+          placeholder={t('adm_users_search_ph', lang)}
           className="bg-white/5 border border-[rgba(196,154,60,0.2)] text-white rounded-lg px-3 py-2 text-sm focus:border-[rgba(196,154,60,0.5)] focus:outline-none placeholder:text-white/30"
         />
         <select
@@ -118,45 +124,49 @@ export default async function AdminUsersPage({
           defaultValue={roleFilter}
           className="bg-white/5 border border-[rgba(196,154,60,0.2)] text-white rounded-lg px-3 py-2 text-sm focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
         >
-          <option value="all">All roles</option>
-          <option value="LANDLORD">Landlord</option>
-          <option value="TENANT">Tenant</option>
+          <option value="all">{t('adm_users_all_roles', lang)}</option>
+          <option value="LANDLORD">{t('wiz_s2_mgr_landlord', lang)}</option>
+          <option value="TENANT">{t('wiz_s2_mgr_tenant', lang)}</option>
         </select>
         <select
           name="status"
           defaultValue={statusFilter}
           className="bg-white/5 border border-[rgba(196,154,60,0.2)] text-white rounded-lg px-3 py-2 text-sm focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
         >
-          <option value="all">All active &amp; suspended</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-          <option value="deleted">Deleted</option>
+          <option value="all">{t('adm_users_status_all', lang)}</option>
+          <option value="active">{t('adm_users_status_active', lang)}</option>
+          <option value="suspended">{t('adm_users_status_suspended', lang)}</option>
+          <option value="deleted">{t('adm_users_status_deleted', lang)}</option>
         </select>
         <button
           type="submit"
           className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] hover:opacity-90 md:col-span-3"
         >
-          Filter
+          {t('adm_btn_filter', lang)}
         </button>
       </form>
 
       {users.length === 0 ? (
         <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-12 text-center">
-          <p className="text-base font-semibold text-white/70">No users found</p>
-          <p className="mt-1 text-sm text-white/40">Try adjusting your search or filters.</p>
+          <p className="text-base font-semibold text-white/70">{t('adm_users_empty_title', lang)}</p>
+          <p className="mt-1 text-sm text-white/40">{t('adm_users_empty_desc', lang)}</p>
         </div>
       ) : (
         <div className="space-y-3">
           {users.map((user) => {
-            const kyc = getKycBadge(user.isVerified, user.kycSubmission?.status ?? null);
+            const kyc = getKycBadge(user.isVerified, user.kycSubmission?.status ?? null, lang);
             const activityCount =
               user.role === 'LANDLORD'
                 ? user.ownedProperties.length
                 : user.tenancies.length;
             const activityLabel =
               user.role === 'LANDLORD'
-                ? `${activityCount} active propert${activityCount !== 1 ? 'ies' : 'y'}`
-                : `${activityCount} tenanc${activityCount !== 1 ? 'ies' : 'y'}`;
+                ? activityCount === 1
+                  ? t('adm_users_props_one', lang, { count: activityCount })
+                  : t('adm_users_props_other', lang, { count: activityCount })
+                : activityCount === 1
+                  ? t('adm_users_tenancies_one', lang, { count: activityCount })
+                  : t('adm_users_tenancies_other', lang, { count: activityCount });
 
             return (
               <div
@@ -174,29 +184,32 @@ export default async function AdminUsersPage({
                             : 'bg-[rgba(74,222,128,0.12)] text-[#4ade80]'
                         }`}
                       >
-                        {user.role === 'LANDLORD' ? 'Landlord' : 'Tenant'}
+                        {user.role === 'LANDLORD' ? t('wiz_s2_mgr_landlord', lang) : t('wiz_s2_mgr_tenant', lang)}
                       </span>
                       <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${kyc.cls}`}>
                         {kyc.label}
                       </span>
                       {user.isSuspended && (
                         <span className="rounded-full bg-[rgba(248,113,113,0.12)] px-2 py-0.5 text-xs font-semibold text-[#f87171]">
-                          Suspended
+                          {t('adm_users_status_suspended', lang)}
                         </span>
                       )}
                       {user.deletedAt && (
                         <span className="rounded-full bg-[rgba(248,113,113,0.2)] px-2 py-0.5 text-xs font-semibold text-[#f87171]">
-                          Deleted
+                          {t('adm_users_status_deleted', lang)}
                         </span>
                       )}
                     </div>
                     <p className="mt-0.5 truncate text-xs text-white/50">{user.email}</p>
                     <p className="mt-1 text-xs text-white/40">
-                      {activityLabel} · Joined {new Date(user.createdAt).toLocaleDateString('en-MY')}
+                      {activityLabel} ·{' '}
+                      {t('adm_users_joined', lang, {
+                        date: new Date(user.createdAt).toLocaleDateString(locale),
+                      })}
                     </p>
                     {user.deletedAt && user.deletedReason && (
                       <p className="mt-1 text-xs text-[#f87171]/80">
-                        Deletion reason: {user.deletedReason}
+                        {t('adm_users_deletion_reason', lang, { reason: user.deletedReason })}
                       </p>
                     )}
                   </div>
@@ -223,7 +236,8 @@ export default async function AdminUsersPage({
         page={pagination.page}
         totalPages={pagination.totalPages}
         total={pagination.total}
-        itemLabel="users"
+        itemLabel={t('adm_users_items', lang)}
+        lang={lang}
       />
     </div>
   );

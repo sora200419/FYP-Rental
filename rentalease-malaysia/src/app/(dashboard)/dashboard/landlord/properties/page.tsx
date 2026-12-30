@@ -8,6 +8,7 @@ import { EmptyState, PageHeader, StatCard } from '@/components/ui/RedesignPrimit
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { getPropertyCover } from '@/lib/uiRedesign';
+import { toLanguage } from '@/lib/i18n';
 
 export default async function PropertiesPage({
   searchParams,
@@ -236,6 +237,7 @@ export default async function PropertiesPage({
         totalPages={pagination.totalPages}
         total={pagination.total}
         itemLabel="properties"
+        lang={toLanguage(session.user.language)}
       />
     </div>
   );

@@ -13,6 +13,7 @@ import {
   canUploadConditionPhoto,
 } from '@/lib/conditionReportWorkflow';
 import { conditionPhotoFileHref } from '@/lib/privateFiles';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function LandlordConditionsPage({
   params,
@@ -21,6 +22,7 @@ export default async function LandlordConditionsPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id: tenancyId } = await params;
   const tenancy = await prisma.tenancy.findFirst({
@@ -81,7 +83,7 @@ export default async function LandlordConditionsPage({
           href="/dashboard/landlord/tenancies"
           className="hover:text-[#C49A3C] transition-colors"
         >
-          Tenancies
+          {t('nav_tenancies', lang)}
         </Link>
         <span>/</span>
         <Link
@@ -91,17 +93,17 @@ export default async function LandlordConditionsPage({
           {tenancy.room.property.address}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Condition Reports</span>
+        <span className="text-white/70 font-medium">{t('cond_breadcrumb_reports', lang)}</span>
       </div>
 
       <div className="flex flex-col gap-4 mb-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-white">
-            Property Condition
+            {t('cond_page_title', lang)}
           </h1>
           <p className="text-white/50 text-sm mt-1">
             {tenancy.room.property.address}, {tenancy.room.property.city}{' '}
-            &middot; Tenant: {tenantDisplayName}
+            &middot; {t('cond_tenant_named', lang, { name: tenantDisplayName })}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -110,7 +112,7 @@ export default async function LandlordConditionsPage({
               href={`/dashboard/landlord/tenancies/${tenancyId}/conditions/compare`}
               className="inline-flex shrink-0 items-center whitespace-nowrap text-sm font-medium px-4 py-2 rounded-lg border border-white/10 text-white/70 hover:bg-white/5 transition-colors bg-[#1C2740]"
             >
-              Compare Move-In vs Move-Out
+              {t('cond_compare_btn', lang)}
             </Link>
           )}
           <CreateConditionReport tenancyId={tenancyId} tenancyStatus={tenancy.status} />
@@ -119,12 +121,10 @@ export default async function LandlordConditionsPage({
 
       <div className="bg-[rgba(196,154,60,0.06)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4 mb-6">
         <p className="text-[#C49A3C] text-sm font-medium">
-          Document property condition for evidence
+          {t('cond_info_landlord_title', lang)}
         </p>
         <p className="text-[#C49A3C] text-xs mt-1">
-          Both you and your tenant can upload photos grouped by room. Once a
-          report is acknowledged by both parties, it becomes an immutable record
-          for deposit disputes.
+          {t('cond_info_landlord_desc', lang)}
         </p>
       </div>
 
@@ -135,11 +135,10 @@ export default async function LandlordConditionsPage({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
           </svg>
           <p className="text-white/70 font-semibold text-lg">
-            No condition reports yet
+            {t('cond_empty_title', lang)}
           </p>
           <p className="text-white/40 text-sm mt-1">
-            Create a move-in report to document the property&apos;s starting
-            condition.
+            {t('cond_empty_landlord_desc', lang)}
           </p>
         </div>
       ) : (

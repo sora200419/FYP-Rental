@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
+// Canonical area strings are persisted in DB; never translate the sent `area` payload.
 const DEFAULT_AREAS = [
   'Bedroom / Rented Room',
   'Bathroom',
@@ -12,14 +14,14 @@ const DEFAULT_AREAS = [
   'Furniture / Appliances',
 ];
 
-const REASON_OPTIONS = [
-  { value: 'PHOTO_UPLOADED', label: 'Photo uploaded' },
-  { value: 'NO_ISSUE_OBSERVED', label: 'No issue observed' },
-  { value: 'NOT_APPLICABLE', label: 'Not applicable' },
-  { value: 'CANNOT_ACCESS', label: 'Cannot access' },
+const REASON_VALUES = [
+  'PHOTO_UPLOADED',
+  'NO_ISSUE_OBSERVED',
+  'NOT_APPLICABLE',
+  'CANNOT_ACCESS',
 ] as const;
 
-type CompletionReason = (typeof REASON_OPTIONS)[number]['value'];
+type CompletionReason = (typeof REASON_VALUES)[number];
 
 interface ChecklistItem {
   area: string;
@@ -36,8 +38,16 @@ export default function ConditionChecklistEditor({
   existingItems,
 }: Props) {
   const router = useRouter();
+  const { t } = useT();
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const reasonLabels: Record<CompletionReason, string> = {
+    PHOTO_UPLOADED: t('cond_chk_reason_PHOTO_UPLOADED'),
+    NO_ISSUE_OBSERVED: t('cond_chk_reason_NO_ISSUE'),
+    NOT_APPLICABLE: t('cond_chk_reason_NOT_APPLICABLE'),
+    CANNOT_ACCESS: t('cond_chk_reason_CANNOT_ACCESS'),
+  };
 
   const completedAreas = new Map(
     existingItems.map((i) => [i.area, i.completionReason]),
@@ -58,14 +68,14 @@ export default function ConditionChecklistEditor({
       );
 
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? 'Failed to save. Please try again.');
+        const data = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(data?.error ?? t('cond_chk_err_save'));
         return;
       }
 
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('cond_chk_err_save'));
     } finally {
       setSaving(null);
     }
@@ -74,10 +84,10 @@ export default function ConditionChecklistEditor({
   return (
     <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5">
       <p className="text-sm font-semibold text-white/70 mb-1">
-        Evidence Checklist
+        {t('cond_chk_title')}
       </p>
       <p className="text-xs text-white/50 mb-4">
-        Mark how you have documented each required area.
+        {t('cond_chk_subtitle')}
       </p>
 
       <div className="space-y-3">
@@ -102,11 +112,11 @@ export default function ConditionChecklistEditor({
                 className="text-xs rounded-lg px-2 py-1.5 focus:outline-none focus:border-[rgba(196,154,60,0.5)] focus:ring-0 disabled:opacity-50 bg-[#1C2740] text-white border border-white/10 transition-colors"
               >
                 <option value="" disabled>
-                  Select…
+                  {t('cond_chk_select_ph')}
                 </option>
-                {REASON_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                {REASON_VALUES.map((val) => (
+                  <option key={val} value={val}>
+                    {reasonLabels[val]}
                   </option>
                 ))}
               </select>
