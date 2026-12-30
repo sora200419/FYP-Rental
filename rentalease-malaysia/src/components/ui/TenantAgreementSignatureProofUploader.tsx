@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
+import { localeFor } from '@/lib/i18n';
 import { signatureProofFileHref } from '@/lib/privateFiles';
 
 interface SignatureProofSummary {
@@ -32,6 +34,8 @@ export default function TenantAgreementSignatureProofUploader({
   isCorporate = false,
   signerLabel = 'authorized signatory',
 }: Props) {
+  const { t, lang } = useT();
+  const locale = localeFor(lang);
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -52,17 +56,14 @@ export default function TenantAgreementSignatureProofUploader({
       const formData = new FormData();
       formData.append('file', file);
 
-      const response = await fetch(
-        `/api/agreements/${agreementId}/signature-proof`,
-        {
-          method: 'POST',
-          body: formData,
-        },
-      );
+      const response = await fetch(`/api/agreements/${agreementId}/signature-proof`, {
+        method: 'POST',
+        body: formData,
+      });
 
-      const result = await response.json();
+      const result = (await response.json().catch(() => null)) as { error?: string } | null;
       if (!response.ok) {
-        setError(result.error ?? 'Upload failed. Please try again.');
+        setError(result?.error ?? t('agree_sig_err_upload'));
         return;
       }
 
@@ -70,94 +71,83 @@ export default function TenantAgreementSignatureProofUploader({
       if (inputRef.current) inputRef.current.value = '';
       router.refresh();
     } catch {
-      setError('Network error. Please try again.');
+      setError(t('agree_editor_err_network'));
     } finally {
       setIsUploading(false);
     }
   };
 
   return (
-    <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
-      <div className="flex items-start justify-between gap-4 mb-4">
+    <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-6">
+      <div className="mb-4 flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-sm font-semibold text-white/40 uppercase tracking-wider">
-            Signed Hard-Copy Proof
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-white/40">
+            {t('agree_sig_title')}
           </h2>
-          <p className="text-sm text-white/60 mt-2">
-            Your tenancy will only start after the landlord approves your
-            digitally signed agreement together with the uploaded hard-copy
-            signature proof.
-          </p>
+          <p className="mt-2 text-sm text-white/60">{t('agree_sig_subtitle')}</p>
           {isCorporate && (
-            <p className="text-xs text-[#C49A3C] mt-2">
-              The uploaded file should show the signature of the {signerLabel}{' '}
-              acting for the corporate lease party.
+            <p className="mt-2 text-xs text-[#C49A3C]">
+              {t('agree_sig_corp_note', { signerLabel })}
             </p>
           )}
         </div>
         <span
-          className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+          className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
             status === 'SIGNED'
-              ? 'bg-[rgba(74,222,128,0.1)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset'
+              ? 'bg-[rgba(74,222,128,0.1)] text-[#4ade80] ring-1 ring-inset ring-[rgba(74,222,128,0.25)]'
               : latestProof?.status === 'UNDER_REVIEW'
-                ? 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset'
+                ? 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C] ring-1 ring-inset ring-[rgba(196,154,60,0.2)]'
                 : latestProof?.status === 'REJECTED'
-                  ? 'bg-[rgba(248,113,113,0.1)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.25)] ring-inset'
-                  : 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B] ring-1 ring-[rgba(251,191,36,0.25)] ring-inset'
+                  ? 'bg-[rgba(248,113,113,0.1)] text-[#f87171] ring-1 ring-inset ring-[rgba(248,113,113,0.25)]'
+                  : 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B] ring-1 ring-inset ring-[rgba(251,191,36,0.25)]'
           }`}
         >
           {status === 'SIGNED'
-            ? 'Approved'
+            ? t('agree_sig_badge_approved')
             : latestProof?.status === 'UNDER_REVIEW'
-              ? 'Under Review'
+              ? t('agree_sig_badge_pending')
               : latestProof?.status === 'REJECTED'
-                ? 'Re-upload Needed'
-                : 'Upload Required'}
+                ? t('agree_sig_badge_rejected')
+                : t('agree_sig_badge_required')}
         </span>
       </div>
 
       {!latestProof && status === 'PENDING_SIGNATURE_PROOF' && (
-        <div className="bg-[rgba(251,191,36,0.08)] border border-[rgba(251,191,36,0.25)] rounded-xl px-4 py-4 mb-4">
-          <p className="text-sm font-semibold text-[#E8B84B]">
-            Digital signature complete
-          </p>
-          <p className="text-xs text-[#E8B84B] mt-1 leading-relaxed">
-            Upload the signed hard-copy file next. Accepted formats: PDF, JPG,
-            PNG, or HEIC, up to 10 MB.
+        <div className="mb-4 rounded-xl border border-[rgba(251,191,36,0.25)] bg-[rgba(251,191,36,0.08)] px-4 py-4">
+          <p className="text-sm font-semibold text-[#E8B84B]">{t('agree_sig_callout_done_title')}</p>
+          <p className="mt-1 text-xs leading-relaxed text-[#E8B84B]">
+            {t('agree_sig_callout_done_desc')}
           </p>
           {isCorporate && (
-            <p className="text-xs text-[#E8B84B] mt-2 leading-relaxed">
-              Make sure the uploaded document is signed by the {signerLabel},
-              not just by a room occupant.
+            <p className="mt-2 text-xs leading-relaxed text-[#E8B84B]">
+              {t('agree_sig_corp_note', { signerLabel })}
             </p>
           )}
         </div>
       )}
 
       {latestProof?.status === 'UNDER_REVIEW' && (
-        <div className="bg-[rgba(196,154,60,0.06)] border border-[rgba(196,154,60,0.2)] rounded-xl px-4 py-4 mb-4">
+        <div className="mb-4 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-4 py-4">
           <p className="text-sm font-semibold text-[#C49A3C]">
-            Signed hard-copy submitted
+            {t('agree_sig_callout_submitted_title')}
           </p>
-          <p className="text-xs text-[#C49A3C] mt-1 leading-relaxed">
-            The landlord is reviewing your uploaded signed copy. Move-in only
-            starts after approval.
+          <p className="mt-1 text-xs leading-relaxed text-[#C49A3C]">
+            {t('agree_sig_callout_submitted_desc')}
           </p>
         </div>
       )}
 
       {latestProof?.status === 'REJECTED' && (
-        <div className="bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-xl px-4 py-4 mb-4">
+        <div className="mb-4 rounded-xl border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] px-4 py-4">
           <p className="text-sm font-semibold text-[#f87171]">
-            Re-upload requested
+            {t('agree_sig_callout_reupload_title')}
           </p>
-          <p className="text-xs text-[#f87171] mt-1 leading-relaxed">
-            The landlord rejected the last uploaded file. Upload a clearer or
-            correctly signed copy to continue.
+          <p className="mt-1 text-xs leading-relaxed text-[#f87171]">
+            {t('agree_sig_callout_reupload_desc')}
           </p>
           {latestProof.rejectionReason && (
-            <p className="text-xs text-[#f87171] mt-2">
-              <span className="font-semibold">Reason:</span>{' '}
+            <p className="mt-2 text-xs text-[#f87171]">
+              <span className="font-semibold">{t('agree_sig_reason_label')}</span>{' '}
               {latestProof.rejectionReason}
             </p>
           )}
@@ -165,22 +155,27 @@ export default function TenantAgreementSignatureProofUploader({
       )}
 
       {latestProof && (
-        <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-white/[0.03] px-4 py-4 mb-4">
+        <div className="mb-4 rounded-xl border border-[rgba(196,154,60,0.15)] bg-white/[0.03] px-4 py-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-sm font-semibold text-white">
-                Latest uploaded file
+              <p className="text-sm font-semibold text-white">{t('agree_sig_latest_file')}</p>
+              <p className="mt-1 text-xs text-white/50">
+                {latestProof.originalName} · {(latestProof.fileSize / (1024 * 1024)).toFixed(2)} MB
               </p>
-              <p className="text-xs text-white/50 mt-1">
-                {latestProof.originalName} ·{' '}
-                {(latestProof.fileSize / (1024 * 1024)).toFixed(2)} MB
-              </p>
-              <p className="text-xs text-white/50 mt-1">
-                Uploaded on {new Date(latestProof.createdAt).toLocaleString('en-MY')}
+              <p className="mt-1 text-xs text-white/50">
+                {t('agree_sig_uploaded_on', {
+                  date: new Date(latestProof.createdAt).toLocaleString(locale, {
+                    timeZone: 'Asia/Kuala_Lumpur',
+                  }),
+                })}
               </p>
               {latestProof.reviewedAt && (
-                <p className="text-xs text-white/50 mt-1">
-                  Reviewed on {new Date(latestProof.reviewedAt).toLocaleString('en-MY')}
+                <p className="mt-1 text-xs text-white/50">
+                  {t('agree_sig_reviewed_on', {
+                    date: new Date(latestProof.reviewedAt).toLocaleString(locale, {
+                      timeZone: 'Asia/Kuala_Lumpur',
+                    }),
+                  })}
                 </p>
               )}
             </div>
@@ -188,9 +183,9 @@ export default function TenantAgreementSignatureProofUploader({
               href={signatureProofFileHref(latestProof.id)}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 rounded-lg border border-white/10 bg-[#1C2740] px-3 py-2 text-xs font-semibold text-white/70 hover:bg-white/5 transition-colors"
+              className="shrink-0 rounded-lg border border-white/10 bg-[#1C2740] px-3 py-2 text-xs font-semibold text-white/70 transition-colors hover:bg-white/5"
             >
-              Open File
+              {t('agree_sig_open_file')}
             </a>
           </div>
         </div>
@@ -202,17 +197,17 @@ export default function TenantAgreementSignatureProofUploader({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="w-full rounded-xl border border-dashed border-white/10 px-4 py-4 text-sm font-medium text-white/60 hover:border-[rgba(196,154,60,0.5)] hover:text-[#C49A3C] transition-colors"
+              className="w-full rounded-xl border border-dashed border-white/10 px-4 py-4 text-sm font-medium text-white/60 transition-colors hover:border-[rgba(196,154,60,0.5)] hover:text-[#C49A3C]"
             >
-              Upload signed hard-copy file
+              {t('agree_sig_upload_label')}
             </button>
           ) : (
             <div className="rounded-xl border border-[rgba(196,154,60,0.15)] px-4 py-4">
               <p className="text-sm font-semibold text-white">{file.name}</p>
-              <p className="text-xs text-white/50 mt-1">
+              <p className="mt-1 text-xs text-white/50">
                 {(file.size / (1024 * 1024)).toFixed(2)} MB
               </p>
-              <div className="flex gap-3 mt-4">
+              <div className="mt-4 flex gap-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -221,17 +216,19 @@ export default function TenantAgreementSignatureProofUploader({
                     setError(null);
                   }}
                   disabled={isUploading}
-                  className="flex-1 rounded-lg border border-white/10 px-4 py-2.5 text-sm font-semibold text-white/70 hover:bg-white/5 transition-colors"
+                  className="flex-1 rounded-lg border border-white/10 px-4 py-2.5 text-sm font-semibold text-white/70 transition-colors hover:bg-white/5"
                 >
-                  Cancel
+                  {t('common_cancel')}
                 </button>
                 <button
                   type="button"
-                  onClick={handleUpload}
+                  onClick={() => {
+                    void handleUpload();
+                  }}
                   disabled={isUploading}
-                  className="flex-1 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] hover:opacity-90 disabled:opacity-50 transition-colors"
+                  className="flex-1 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] transition-colors hover:opacity-90 disabled:opacity-50"
                 >
-                  {isUploading ? 'Uploading…' : 'Submit for Review'}
+                  {isUploading ? t('stamp_cert_uploading') : t('agree_sig_submit_btn')}
                 </button>
               </div>
             </div>
@@ -249,13 +246,11 @@ export default function TenantAgreementSignatureProofUploader({
             }}
           />
 
-          <p className="text-xs text-white/50">
-            Accepted formats: PDF, JPG, PNG, HEIC. Maximum size: 10 MB.
-          </p>
+          <p className="text-xs text-white/50">{t('agree_sig_formats_hint')}</p>
         </div>
       )}
 
-      {error && <p className="text-sm text-[#f87171] mt-3">{error}</p>}
+      {error && <p className="mt-3 text-sm text-[#f87171]">{error}</p>}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import StampDutyCalculator from '@/components/ui/StampDutyCalculator';
 import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { calculateDurationMonths } from '@/lib/stampDuty';
 import { stampCertificateFileHref } from '@/lib/privateFiles';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function AgreementPage({
   params,
@@ -18,6 +19,7 @@ export default async function AgreementPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -105,7 +107,7 @@ export default async function AgreementPage({
           href="/dashboard/landlord/tenancies"
           className="hover:text-[#C49A3C] transition-colors"
         >
-          Tenancies
+          {t('nav_tenancies', lang)}
         </Link>
         <span>/</span>
         <Link
@@ -115,7 +117,7 @@ export default async function AgreementPage({
           {tenancy.room.property.address}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Agreement</span>
+        <span className="text-white/70 font-medium">{t('agree_breadcrumb_agreement', lang)}</span>
       </div>
 
       {/* Viewer — always shown */}
@@ -151,9 +153,7 @@ export default async function AgreementPage({
       {isSigned && (
         <div className="mt-6 bg-white/[0.03] border border-[rgba(196,154,60,0.15)] rounded-xl px-5 py-4">
           <p className="text-sm text-white/50">
-            This agreement has been signed by the tenant and cannot be
-            edited. If both parties agree to changes, a new tenancy agreement
-            would need to be created.
+            {t('agree_signed_locked_notice', lang)}
           </p>
         </div>
       )}

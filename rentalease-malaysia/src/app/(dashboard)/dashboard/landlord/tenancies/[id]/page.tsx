@@ -27,7 +27,7 @@ import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/Te
 import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { calculateDurationMonths } from '@/lib/stampDuty';
 import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
-import { toLanguage } from '@/lib/i18n';
+import { t, toLanguage } from '@/lib/i18n';
 
 const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
 
@@ -325,7 +325,7 @@ export default async function TenancyDetailPage({
                     Start Agreement Wizard
                   </Link>
                 ) : (
-                  <GenerateAgreementButton tenancyId={tenancy.id} label="Generate Agreement" variant="primary" />
+                  <GenerateAgreementButton tenancyId={tenancy.id} label={t('agree_gen_btn', lang)} variant="primary" />
                 )
               )}
               {tenancy.status === 'ACTIVE' && !isEndingSoon && (
@@ -767,7 +767,7 @@ export default async function TenancyDetailPage({
                   </Link>
                   {!['SIGNED', 'PENDING_SIGNATURE_PROOF'].includes(tenancy.agreement.status) && (
                     <>
-                      <GenerateAgreementButton tenancyId={tenancy.id} label="Regenerate" variant="secondary" />
+                      <GenerateAgreementButton tenancyId={tenancy.id} label={t('agree_regen_btn', lang)} variant="secondary" />
                       <Link
                         href={`/dashboard/landlord/tenancies/${tenancy.id}/wizard`}
                         className="border border-white/10 bg-[#1C2740] hover:bg-white/5 text-white/70 text-sm font-medium px-4 py-2.5 rounded-lg transition-colors"
@@ -806,7 +806,7 @@ export default async function TenancyDetailPage({
                       Wizard complete — ready to generate
                     </div>
                     <div className="flex gap-3 justify-center">
-                      <GenerateAgreementButton tenancyId={tenancy.id} label="Generate Agreement" variant="primary" />
+                      <GenerateAgreementButton tenancyId={tenancy.id} label={t('agree_gen_btn', lang)} variant="primary" />
                       <Link
                         href={`/dashboard/landlord/tenancies/${tenancy.id}/wizard`}
                         className="border border-white/10 bg-[#1C2740] hover:bg-white/5 text-white/70 text-sm font-medium px-4 py-2.5 rounded-lg transition-colors"
