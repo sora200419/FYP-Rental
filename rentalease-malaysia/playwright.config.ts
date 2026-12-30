@@ -12,12 +12,15 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   workers: 1,
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: process.env.CI ? [['github'], ['list']] : [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
-    launchOptions: useSystemChrome ? { executablePath: SYSTEM_CHROME } : undefined,
+    launchOptions: {
+      ...(useSystemChrome ? { executablePath: SYSTEM_CHROME } : {}),
+      ...(process.env.CI ? { args: ['--no-sandbox'] } : {}),
+    },
   },
   projects: [
     {

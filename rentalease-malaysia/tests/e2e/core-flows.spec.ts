@@ -80,6 +80,9 @@ test.describe('Core DB-free flows', () => {
     });
 
     await page.goto('/verify');
+    const verifyRequestPromise = page.waitForRequest(
+      (req) => req.url().includes('/api/verify/public') && req.method() === 'POST',
+    );
     await page.locator('input[type="file"]').setInputFiles({
       name: 'sample-agreement.txt',
       mimeType: 'text/plain',
@@ -87,6 +90,8 @@ test.describe('Core DB-free flows', () => {
     });
 
     await expect(page.locator('main')).toContainText(expectedHash);
+    const verifyRequest = await verifyRequestPromise;
+    expect(verifyRequest.postDataJSON()).toEqual({ query: expectedHash });
     expect(capturedPayload).toEqual({ query: expectedHash });
   });
 
@@ -130,5 +135,16 @@ test.describe('Core DB-free flows', () => {
       page.getByText(/You must agree to the Terms of Service and Privacy Policy/i),
     ).toBeVisible();
     expect(registerCalls).toBe(0);
+  });
+
+  test('/register BM toggle switches submit button to Daftar Akaun and persists across reload', async ({
+    page,
+  }) => {
+    await page.goto('/register');
+    await page.getByRole('button', { name: 'BM', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Daftar Akaun' })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Daftar Akaun' })).toBeVisible();
   });
 });

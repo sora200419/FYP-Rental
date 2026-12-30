@@ -63,3 +63,14 @@ jobs:
 
       - name: Build Next.js production bundle
         run: npm run build
+
+      - name: Ensure Chromium browser for Playwright
+        run: |
+          if [ -x /usr/bin/google-chrome ]; then
+            echo "Using preinstalled /usr/bin/google-chrome"
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Run Playwright E2E (DB-free core flows)
+        run: npm run test:e2e
