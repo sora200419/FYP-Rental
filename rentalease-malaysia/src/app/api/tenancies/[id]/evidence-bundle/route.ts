@@ -13,6 +13,7 @@ import {
   defaultAnchorLabel,
   formatAnchorReferenceCode,
 } from '@/lib/blockchainAnchors';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,6 +56,7 @@ export async function GET(
               { room: { property: { landlordId: session.user.id } } },
               { tenantId: session.user.id },
               { authorizedSignatoryUserId: session.user.id },
+              linkedCorporateOccupantWhere(session.user.id),
             ],
           }),
     },

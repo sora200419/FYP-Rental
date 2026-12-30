@@ -1,3 +1,5 @@
+import { tenantReadableTenancyWhere } from './corporate-tenancy-access';
+
 export const CONDITION_VISIBLE_TENANCY_STATUSES = [
   'PENDING',
   'ACTIVE',
@@ -40,6 +42,21 @@ export function buildTenantConditionTenancyQuery(
     where: {
       ...(tenancyId ? { id: tenancyId } : {}),
       tenantId,
+      status: { in: [...CONDITION_VISIBLE_TENANCY_STATUSES] },
+    },
+    include: tenantConditionTenancyInclude,
+    orderBy: { createdAt: 'desc' as const },
+  };
+}
+
+export function buildTenantReadableConditionTenancyQuery(
+  userId: string,
+  tenancyId?: string,
+) {
+  return {
+    where: {
+      ...(tenancyId ? { id: tenancyId } : {}),
+      ...tenantReadableTenancyWhere(userId),
       status: { in: [...CONDITION_VISIBLE_TENANCY_STATUSES] },
     },
     include: tenantConditionTenancyInclude,

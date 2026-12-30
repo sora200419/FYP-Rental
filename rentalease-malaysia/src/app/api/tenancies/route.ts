@@ -5,6 +5,7 @@ import { normalizeEmail } from '@/lib/emailAddress';
 import { createNotification } from '@/lib/notifications';
 import { sendInvitationEmail } from '@/lib/email';
 import { buildCorporateTenancyCreateInput } from '@/lib/corporate-tenancy';
+import { tenantReadableTenancyWhere } from '@/lib/corporate-tenancy-access';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
 import { malaysiaTodayIso } from '@/lib/malaysiaTime';
@@ -90,7 +91,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(tenancies, { headers: responseHeaders });
   }
 
-  const where = { tenantId: session.user.id };
+  const where = tenantReadableTenancyWhere(session.user.id);
 
   if (paginatedMode) {
     const total = await prisma.tenancy.count({ where });

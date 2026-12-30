@@ -24,6 +24,7 @@ interface Props {
   initialReference: string | null;
   initialDutyPaidAmount: number | null;
   initialStampedAtIso: string | null;
+  readOnly?: boolean;
 }
 
 export default function LhdnStampCertificateCard({
@@ -37,6 +38,7 @@ export default function LhdnStampCertificateCard({
   initialReference,
   initialDutyPaidAmount,
   initialStampedAtIso,
+  readOnly = false,
 }: Props) {
   const { t } = useT();
   const toast = useToast();
@@ -240,7 +242,7 @@ export default function LhdnStampCertificateCard({
                 {t('chain_open_public_verify')}
               </Link>
             )}
-            {canRemove && (
+            {canRemove && !readOnly && (
               <button
                 type="button"
                 onClick={() => setConfirmOpen(true)}
@@ -276,60 +278,66 @@ export default function LhdnStampCertificateCard({
             </a>
           </div>
 
-          <form
-            onSubmit={(e) => { void handleUpload(e); }}
-            className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
-          >
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
-                {t('stamp_cert_file_label')}
-              </label>
-              <input
-                type="file"
-                accept=".pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/80 file:mr-2 file:rounded file:border-0 file:bg-[rgba(196,154,60,0.2)] file:px-2 file:py-1 file:text-xs file:font-semibold file:text-[#E8B84B]"
-              />
-            </div>
+          {readOnly ? (
+            <p className="rounded-lg border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-4 py-2.5 text-xs text-[#E8B84B]">
+              {t('corp_readonly_stamp_note')}
+            </p>
+          ) : (
+            <form
+              onSubmit={(e) => { void handleUpload(e); }}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+            >
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
+                  {t('stamp_cert_file_label')}
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,image/jpeg,image/png,image/webp"
+                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white/80 file:mr-2 file:rounded file:border-0 file:bg-[rgba(196,154,60,0.2)] file:px-2 file:py-1 file:text-xs file:font-semibold file:text-[#E8B84B]"
+                />
+              </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
-                {t('stamp_cert_ref_label')}
-              </label>
-              <input
-                type="text"
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder={t('stamp_cert_ref_placeholder')}
-                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white placeholder:text-white/25 focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
-              />
-            </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
+                  {t('stamp_cert_ref_label')}
+                </label>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder={t('stamp_cert_ref_placeholder')}
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white placeholder:text-white/25 focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
+                />
+              </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
-                {t('stamp_cert_paid_label')}
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={dutyPaid}
-                onChange={(e) => setDutyPaid(e.target.value)}
-                placeholder={dutyEstimate.totalDuty.toFixed(2)}
-                className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white placeholder:text-white/25 focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
-              />
-            </div>
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/45 mb-1">
+                  {t('stamp_cert_paid_label')}
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={dutyPaid}
+                  onChange={(e) => setDutyPaid(e.target.value)}
+                  placeholder={dutyEstimate.totalDuty.toFixed(2)}
+                  className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs text-white placeholder:text-white/25 focus:border-[rgba(196,154,60,0.5)] focus:outline-none"
+                />
+              </div>
 
-            <div className="sm:col-span-3">
-              <button
-                type="submit"
-                disabled={uploading || !selectedFile}
-                className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2 text-xs font-bold text-[#1C2740] hover:opacity-90 disabled:opacity-50"
-              >
-                {uploading ? t('stamp_cert_uploading') : t('stamp_cert_upload_btn')}
-              </button>
-            </div>
-          </form>
+              <div className="sm:col-span-3">
+                <button
+                  type="submit"
+                  disabled={uploading || !selectedFile}
+                  className="rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2 text-xs font-bold text-[#1C2740] hover:opacity-90 disabled:opacity-50"
+                >
+                  {uploading ? t('stamp_cert_uploading') : t('stamp_cert_upload_btn')}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 

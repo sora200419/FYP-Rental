@@ -26,6 +26,10 @@ export async function GET(request: Request) {
     where: { id: tenancyId },
     include: {
       room: { include: { property: { select: { landlordId: true } } } },
+      corporateOccupants: {
+        where: { linkedUserId: session.user.id, status: 'LINKED' },
+        select: { id: true },
+      },
     },
   });
 
@@ -35,8 +39,11 @@ export async function GET(request: Request) {
 
   const isLandlord = tenancy.room.property.landlordId === session.user.id;
   const isTenant = tenancy.tenantId === session.user.id;
+  const isSignatory = tenancy.authorizedSignatoryUserId === session.user.id;
+  const isCorporateOccupant =
+    tenancy.leasePartyType === 'CORPORATE' && tenancy.corporateOccupants.length > 0;
 
-  if (!isLandlord && !isTenant) {
+  if (!isLandlord && !isTenant && !isSignatory && !isCorporateOccupant) {
     return NextResponse.json({ error: 'Access denied' }, { status: 403 });
   }
 

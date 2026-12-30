@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { maskMalaysianIc } from '@/lib/evidenceHash';
 
 type Occupant = {
   id: string;
@@ -31,10 +32,14 @@ export default function CorporateOccupantRosterManager({
   tenancyId,
   initialOccupants,
   canManage,
+  maskOtherIcs = false,
+  currentUserId,
 }: {
   tenancyId: string;
   initialOccupants: Occupant[];
   canManage: boolean;
+  maskOtherIcs?: boolean;
+  currentUserId?: string;
 }) {
   const router = useRouter();
   const [occupants, setOccupants] = useState<Occupant[]>(initialOccupants);
@@ -378,7 +383,12 @@ export default function CorporateOccupantRosterManager({
                       <p className="text-xs text-white/50 mt-1">
                         {occupant.roleLabel || 'No role label'}
                         {occupant.icNumber
-                          ? ` · IC: ${occupant.icNumber}`
+                          ? ` · IC: ${
+                              maskOtherIcs &&
+                              (!currentUserId || occupant.linkedUser?.id !== currentUserId)
+                                ? maskMalaysianIc(occupant.icNumber)
+                                : occupant.icNumber
+                            }`
                           : ''}
                         {occupant.phone ? ` · ${occupant.phone}` : ''}
                       </p>

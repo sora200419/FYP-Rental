@@ -13,10 +13,16 @@ import {
   syncAnchorReceipt,
 } from '@/lib/blockchainAnchors';
 import { anchorRetryRateLimit, enforceLimit } from '@/lib/ratelimit';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 
 export const dynamic = 'force-dynamic';
 
-function tenancyAccessWhere(id: string, userId: string, isAdmin: boolean) {
+function tenancyAccessWhere(
+  id: string,
+  userId: string,
+  isAdmin: boolean,
+  allowCorporateOccupant = false,
+) {
   return {
     id,
     ...(isAdmin
@@ -26,6 +32,7 @@ function tenancyAccessWhere(id: string, userId: string, isAdmin: boolean) {
             { room: { property: { landlordId: userId } } },
             { tenantId: userId },
             { authorizedSignatoryUserId: userId },
+            ...(allowCorporateOccupant ? [linkedCorporateOccupantWhere(userId)] : []),
           ],
         }),
   };
@@ -43,7 +50,7 @@ export async function GET(
   const isAdmin = session.user.role === 'ADMIN';
 
   const tenancy = await prisma.tenancy.findFirst({
-    where: tenancyAccessWhere(id, session.user.id, isAdmin),
+    where: tenancyAccessWhere(id, session.user.id, isAdmin, true),
     select: {
       id: true,
       agreement: {

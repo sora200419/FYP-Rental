@@ -16,6 +16,7 @@ import {
 } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 import { malaysiaTodayIso } from '@/lib/malaysiaTime';
 
 const editSchema = z
@@ -56,6 +57,8 @@ export async function GET(
       OR: [
         { room: { property: { landlordId: session.user.id } } },
         { tenantId: session.user.id },
+        { authorizedSignatoryUserId: session.user.id },
+        linkedCorporateOccupantWhere(session.user.id),
       ],
     },
     include: {

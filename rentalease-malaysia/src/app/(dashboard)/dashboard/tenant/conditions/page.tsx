@@ -17,6 +17,11 @@ import {
   canUploadConditionPhoto,
 } from '@/lib/conditionReportWorkflow';
 import { conditionPhotoFileHref } from '@/lib/privateFiles';
+import {
+  resolveTenantTenancyAccess,
+  tenantReadableTenancyWhere,
+} from '@/lib/corporate-tenancy-access';
+import { statusLabel, t, toLanguage } from '@/lib/i18n';
 
 export default async function TenantConditionsPage({
   searchParams,
@@ -25,11 +30,12 @@ export default async function TenantConditionsPage({
 }) {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== 'TENANT') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { tenancyId } = await searchParams;
   const tenancies = await prisma.tenancy.findMany({
     where: {
-      tenantId: session.user.id,
+      ...tenantReadableTenancyWhere(session.user.id),
       status: { in: [...CONDITION_VISIBLE_TENANCY_STATUSES] },
     },
     include: {
@@ -42,6 +48,10 @@ export default async function TenantConditionsPage({
           },
         },
       },
+      corporateOccupants: {
+        where: { linkedUserId: session.user.id, status: 'LINKED' },
+        select: { linkedUserId: true, status: true },
+      },
       conditionReports: {
         select: {
           status: true,
@@ -53,8 +63,20 @@ export default async function TenantConditionsPage({
     orderBy: { createdAt: 'desc' },
   });
 
-  const hasReviewableReport = (t: (typeof tenancies)[number]) =>
-    t.conditionReports.some((r) =>
+  const isOccupantOnly = (item: (typeof tenancies)[number]) =>
+    resolveTenantTenancyAccess(
+      {
+        tenantId: item.tenantId,
+        authorizedSignatoryUserId: item.authorizedSignatoryUserId,
+        leasePartyType: item.leasePartyType,
+        corporateOccupants: item.corporateOccupants,
+      },
+      session.user.id,
+    ) === 'CORPORATE_OCCUPANT';
+
+  const hasReviewableReport = (item: (typeof tenancies)[number]) =>
+    !isOccupantOnly(item) &&
+    item.conditionReports.some((r) =>
       canReviewConditionReport({
         status: r.status,
         createdById: r.createdById,
@@ -64,9 +86,9 @@ export default async function TenantConditionsPage({
     );
 
   const tenancy = tenancyId
-    ? (tenancies.find((t) => t.id === tenancyId) ?? null)
+    ? (tenancies.find((item) => item.id === tenancyId) ?? null)
     : (tenancies.find(hasReviewableReport) ??
-      tenancies.find((t) => t.status === 'ACTIVE') ??
+      tenancies.find((item) => item.status === 'ACTIVE') ??
       tenancies[0] ??
       null);
 
@@ -75,10 +97,10 @@ export default async function TenantConditionsPage({
       <div>
         <div className="mb-6">
           <h1 className="text-2xl font-bold text-white">
-            Property Condition
+            {t('cond_page_title', lang)}
           </h1>
           <p className="text-white/50 mt-1 text-sm">
-            Document and track property condition for your tenancy.
+            {t('cond_tenant_no_tenancy_desc', lang)}
           </p>
         </div>
         <div className="text-center py-20 bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)]">
@@ -87,17 +109,17 @@ export default async function TenantConditionsPage({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
           </svg>
           <p className="text-white/70 font-semibold text-lg">
-            {tenancyId ? 'Tenancy not found' : 'No active tenancy'}
+            {tenancyId ? t('cond_tenancy_not_found', lang) : t('cond_no_active_tenancy', lang)}
           </p>
           <p className="text-white/40 text-sm mt-1">
-            {tenancyId
-              ? 'The selected tenancy could not be found or is no longer accessible.'
-              : 'Condition reports will be available once your landlord links you to a tenancy.'}
+            {tenancyId ? t('cond_no_tenancy_help_missing', lang) : t('cond_no_tenancy_help_none', lang)}
           </p>
         </div>
       </div>
     );
   }
+
+  const isLinkedCorporateOccupantOnly = isOccupantOnly(tenancy);
 
   const allReports = await prisma.conditionReport.findMany({
     where: { tenancyId: tenancy.id },
@@ -129,14 +151,16 @@ export default async function TenantConditionsPage({
   const moveOutExists = reports.some((r) => r.type === 'MOVE_OUT');
   const canCompare = moveInExists && moveOutExists;
 
-  const pendingAck = reports.filter((r) =>
-    canReviewConditionReport({
-      status: r.status,
-      createdById: r.createdBy.id,
-      reviewedById: r.reviewedById,
-      currentUserId: session.user.id,
-    }),
-  ).length;
+  const pendingAck = isLinkedCorporateOccupantOnly
+    ? 0
+    : reports.filter((r) =>
+        canReviewConditionReport({
+          status: r.status,
+          createdById: r.createdBy.id,
+          reviewedById: r.reviewedById,
+          currentUserId: session.user.id,
+        }),
+      ).length;
 
   return (
     <div className="max-w-4xl">
@@ -145,6 +169,7 @@ export default async function TenantConditionsPage({
           {tenancies.map((item) => {
             const selected = item.id === tenancy.id;
             const needsReview = hasReviewableReport(item);
+            const itemOccupantOnly = isOccupantOnly(item);
             return (
               <Link
                 key={item.id}
@@ -159,10 +184,13 @@ export default async function TenantConditionsPage({
                   {item.room.property.address}
                 </span>
                 <span className="text-[10px] uppercase opacity-70">
-                  {item.status}
+                  {statusLabel('tenancy', item.status, lang)}
                 </span>
+                {itemOccupantOnly && (
+                  <span className="text-[10px] text-[#E8B84B]">· {t('corp_readonly_badge', lang)}</span>
+                )}
                 {needsReview && (
-                  <span className="w-2 h-2 rounded-full bg-amber-400" title="Review required" />
+                  <span className="w-2 h-2 rounded-full bg-amber-400" title={t('cond_review_required_title', lang)} />
                 )}
               </Link>
             );
@@ -173,17 +201,17 @@ export default async function TenantConditionsPage({
       <div className="flex flex-col gap-4 mb-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-white">
-            Property Condition
+            {t('cond_page_title', lang)}
           </h1>
           <p className="text-white/50 text-sm mt-1">
             {tenancy.room.property.address}, {tenancy.room.property.city}{' '}
-            &middot; Landlord: {tenancy.room.property.landlord.name}
+            &middot; {t('landlord_named', lang, { name: tenancy.room.property.landlord.name })}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 lg:justify-end">
           {pendingAck > 0 && (
             <span className="bg-amber-500 text-white text-xs font-bold px-2.5 py-1 rounded-full">
-              {pendingAck} to review
+              {t('cond_to_review_badge', lang, { count: pendingAck })}
             </span>
           )}
           {canCompare && (
@@ -191,23 +219,34 @@ export default async function TenantConditionsPage({
               href={`/dashboard/tenant/conditions/compare?tenancyId=${encodeURIComponent(tenancy.id)}`}
               className="inline-flex shrink-0 items-center whitespace-nowrap text-sm font-medium px-4 py-2 rounded-lg border border-[rgba(196,154,60,0.2)] text-white/70 hover:bg-white/5 transition-colors bg-[#1C2740]"
             >
-              Compare Move-In vs Move-Out
+              {t('cond_compare_btn', lang)}
             </Link>
           )}
-          <CreateConditionReport tenancyId={tenancy.id} tenancyStatus={tenancy.status} />
+          {!isLinkedCorporateOccupantOnly && (
+            <CreateConditionReport tenancyId={tenancy.id} tenancyStatus={tenancy.status} />
+          )}
         </div>
       </div>
 
-      <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.25)] rounded-xl px-5 py-4 mb-6">
-        <p className="text-[#C49A3C] text-sm font-medium">
-          Protect yourself with photo evidence
-        </p>
-        <p className="text-[#C49A3C]/70 text-xs mt-1">
-          Upload photos to document the property condition when you move in.
-          This evidence protects your security deposit — if there&apos;s a
-          dispute at move-out, you can compare photos from both dates.
-        </p>
-      </div>
+      {isLinkedCorporateOccupantOnly ? (
+        <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.25)] rounded-xl px-5 py-4 mb-6">
+          <p className="text-[#E8B84B] text-sm font-semibold">
+            {t('corp_readonly_banner_title', lang)}
+          </p>
+          <p className="text-[#E8B84B]/80 text-xs mt-1">
+            {t('corp_readonly_conditions_desc', lang)}
+          </p>
+        </div>
+      ) : (
+        <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.25)] rounded-xl px-5 py-4 mb-6">
+          <p className="text-[#C49A3C] text-sm font-medium">
+            {t('cond_info_tenant_title', lang)}
+          </p>
+          <p className="text-[#C49A3C]/70 text-xs mt-1">
+            {t('cond_info_tenant_desc', lang)}
+          </p>
+        </div>
+      )}
 
       {reports.length === 0 ? (
         <div className="text-center py-20 bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)]">
@@ -216,27 +255,30 @@ export default async function TenantConditionsPage({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
           </svg>
           <p className="text-white/70 font-semibold text-lg">
-            No condition reports yet
+            {t('cond_empty_title', lang)}
           </p>
           <p className="text-white/40 text-sm mt-1 max-w-sm mx-auto">
-            Create a move-in report to document the property&apos;s condition
-            before you settle in. Your landlord may also create one.
+            {t('cond_empty_tenant_desc', lang)}
           </p>
         </div>
       ) : (
         <div className="space-y-6">
           {reports.map((report) => {
-            const showUploader = canUploadConditionPhoto({
-              status: report.status,
-              createdById: report.createdBy.id,
-              currentUserId: session.user.id,
-            });
-            const showChecklist = canEditConditionChecklist({
-              type: report.type,
-              status: report.status,
-              createdById: report.createdBy.id,
-              currentUserId: session.user.id,
-            });
+            const showUploader =
+              !isLinkedCorporateOccupantOnly &&
+              canUploadConditionPhoto({
+                status: report.status,
+                createdById: report.createdBy.id,
+                currentUserId: session.user.id,
+              });
+            const showChecklist =
+              !isLinkedCorporateOccupantOnly &&
+              canEditConditionChecklist({
+                type: report.type,
+                status: report.status,
+                createdById: report.createdBy.id,
+                currentUserId: session.user.id,
+              });
             return (
               <div key={report.id} className="space-y-3">
                 <ConditionReportCard
@@ -270,6 +312,7 @@ export default async function TenantConditionsPage({
                     completionReason: i.completionReason,
                   }))}
                   currentUserId={session.user.id}
+                  readOnly={isLinkedCorporateOccupantOnly}
                 />
                 {showUploader && <ConditionPhotoUploader reportId={report.id} />}
                 {showChecklist && (

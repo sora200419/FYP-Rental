@@ -16,6 +16,7 @@ export async function GET(
   if (!auth.ok) return auth.response;
   const { session } = auth;
 
+  const userId = session.user.id;
   const { photoId } = await params;
   const photo = await prisma.conditionPhoto.findUnique({
     where: { id: photoId },
@@ -31,7 +32,12 @@ export async function GET(
             select: {
               tenantId: true,
               authorizedSignatoryUserId: true,
+              leasePartyType: true,
               room: { select: { property: { select: { landlordId: true } } } },
+              corporateOccupants: {
+                where: { linkedUserId: userId, status: 'LINKED' },
+                select: { id: true },
+              },
             },
           },
         },
@@ -39,7 +45,6 @@ export async function GET(
     },
   });
 
-  const userId = session.user.id;
   const isAdmin = session.user.role === 'ADMIN';
   const report = photo?.report;
   const tenancy = report?.tenancy;
@@ -53,11 +58,14 @@ export async function GET(
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
+  const isCorporateOccupant =
+    tenancy.leasePartyType === 'CORPORATE' && tenancy.corporateOccupants.length > 0;
   const allowed =
     isAdmin ||
     photo.uploadedById === userId ||
     tenancy.tenantId === userId ||
     tenancy.authorizedSignatoryUserId === userId ||
+    isCorporateOccupant ||
     tenancy.room.property.landlordId === userId;
 
   if (!allowed) {

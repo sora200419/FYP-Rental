@@ -9,6 +9,7 @@ import { AgreementPDF } from '@/lib/pdf/AgreementPDF';
 import { requireActiveSession } from '@/lib/authz';
 import { enforceLimit, pdfDownloadRateLimit } from '@/lib/ratelimit';
 import { buildPdfContentDisposition } from '@/lib/pdf/filename';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 
 export async function GET(
   _request: NextRequest,
@@ -41,6 +42,7 @@ export async function GET(
                 { room: { property: { landlordId: session.user.id } } },
                 { tenantId: session.user.id },
                 { authorizedSignatoryUserId: session.user.id },
+                linkedCorporateOccupantWhere(session.user.id),
               ],
             },
           }),

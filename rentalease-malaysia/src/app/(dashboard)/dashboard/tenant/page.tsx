@@ -9,6 +9,7 @@ import PropertyCover from '@/components/ui/PropertyCover';
 import { AttentionHero, PageHeader, SectionCard, StatCard } from '@/components/ui/RedesignPrimitives';
 import { getDashboardAttention, getPropertyCover } from '@/lib/uiRedesign';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 import { localeFor, statusLabel, t, toLanguage, type Language } from '@/lib/i18n';
 
 export default async function TenantDashboard() {
@@ -23,6 +24,7 @@ export default async function TenantDashboard() {
 
   const [
     tenancies,
+    corporateOccupancies,
     pendingAgreementReviews,
     rejectedRentPayments,
     rejectedDeposits,
@@ -62,6 +64,33 @@ export default async function TenantDashboard() {
           select: { id: true, type: true, acknowledgedAt: true, createdAt: true },
           orderBy: { createdAt: 'desc' },
           take: 3,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    }),
+
+    prisma.tenancy.findMany({
+      where: {
+        ...linkedCorporateOccupantWhere(tenantId),
+        NOT: {
+          OR: [{ tenantId }, { authorizedSignatoryUserId: tenantId }],
+        },
+      },
+      select: {
+        id: true,
+        status: true,
+        companyName: true,
+        room: {
+          select: {
+            label: true,
+            property: {
+              select: {
+                address: true,
+                city: true,
+                landlord: { select: { name: true } },
+              },
+            },
+          },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -211,13 +240,44 @@ export default async function TenantDashboard() {
           </div>
         </section>
       ) : (
-        tenancies.length === 0 && (
+        tenancies.length === 0 && corporateOccupancies.length === 0 && (
           <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-[#1C2740] p-12 text-center">
             <p className="text-sm text-white/40">
               {t('tenant_no_tenancies', lang)}
             </p>
           </div>
         )
+      )}
+
+      {corporateOccupancies.length > 0 && (
+        <div className="mb-8">
+          <SectionCard title={t('corp_readonly_section_title', lang)}>
+            <div className="divide-y divide-[rgba(255,255,255,0.05)]">
+              {corporateOccupancies.map((occ) => (
+                <div key={occ.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-white/5">
+                  <div>
+                    <p className="text-sm font-medium text-white">{occ.room.property.address}</p>
+                    <p className="mt-0.5 text-xs text-white/40">
+                      {occ.room.property.city} &middot; {occ.room.label}
+                      {occ.companyName ? ` · ${occ.companyName}` : ''} &middot; {t('landlord_named', lang, { name: occ.room.property.landlord.name })}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full border border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.1)] px-2.5 py-0.5 text-[11px] font-semibold text-[#E8B84B]">
+                      {t('corp_readonly_badge', lang)}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-xs font-medium text-white/70">
+                      {statusLabel('tenancy', occ.status, lang)}
+                    </span>
+                    <Link href={tenantTenancyHref(occ.id)} className="text-xs font-medium text-[#C49A3C] hover:text-[#E8B84B]">
+                      {t('btn_view', lang)}
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </SectionCard>
+        </div>
       )}
     </div>
   );

@@ -6,6 +6,10 @@ import Link from 'next/link';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
+import {
+  resolveTenantTenancyAccess,
+  tenantReadableTenancyWhere,
+} from '@/lib/corporate-tenancy-access';
 import { localeFor, statusLabel, t, toLanguage } from '@/lib/i18n';
 
 const STATUS_ORDER = ['ACTIVE', 'PENDING', 'INVITED', 'EXPIRED', 'TERMINATED'] as const;
@@ -24,14 +28,21 @@ export default async function TenantTenanciesPage() {
   const lang = toLanguage(session.user.language);
 
   const tenancies = await prisma.tenancy.findMany({
-    where: { tenantId: session.user.id },
+    where: tenantReadableTenancyWhere(session.user.id),
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,
+      tenantId: true,
+      authorizedSignatoryUserId: true,
+      leasePartyType: true,
       status: true,
       startDate: true,
       endDate: true,
       renewalOfTenancyId: true,
+      corporateOccupants: {
+        where: { linkedUserId: session.user.id, status: 'LINKED' },
+        select: { linkedUserId: true, status: true },
+      },
       room: { select: { label: true, property: { select: { address: true, city: true } } } },
     },
   });
@@ -68,6 +79,16 @@ export default async function TenantTenanciesPage() {
       ) : (
         <div className="space-y-3">
           {sorted.map((tenancy) => {
+            const access = resolveTenantTenancyAccess(
+              {
+                tenantId: tenancy.tenantId,
+                authorizedSignatoryUserId: tenancy.authorizedSignatoryUserId,
+                leasePartyType: tenancy.leasePartyType,
+                corporateOccupants: tenancy.corporateOccupants,
+              },
+              session.user.id,
+            );
+            const isReadOnlyOccupant = access === 'CORPORATE_OCCUPANT';
             return (
               <Link
                 key={tenancy.id}
@@ -85,11 +106,18 @@ export default async function TenantTenanciesPage() {
                       {tenancy.renewalOfTenancyId ? ` · ${t('renewal_label', lang)}` : ''}
                     </p>
                   </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[tenancy.status] ?? STATUS_STYLE.EXPIRED}`}
-                  >
-                    {statusLabel('tenancy', tenancy.status, lang)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isReadOnlyOccupant && (
+                      <span className="rounded-full border border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.1)] px-2.5 py-1 text-[11px] font-semibold text-[#E8B84B]">
+                        {t('corp_readonly_badge', lang)}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[tenancy.status] ?? STATUS_STYLE.EXPIRED}`}
+                    >
+                      {statusLabel('tenancy', tenancy.status, lang)}
+                    </span>
+                  </div>
                 </div>
               </Link>
             );

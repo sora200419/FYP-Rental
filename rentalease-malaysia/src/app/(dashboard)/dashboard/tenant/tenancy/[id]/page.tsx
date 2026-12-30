@@ -35,6 +35,11 @@ import { tenantMessagesHref } from '@/lib/tenantLinks';
 import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
 import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
+import {
+  resolveTenantTenancyAccess,
+  tenantReadableTenancyWhere,
+} from '@/lib/corporate-tenancy-access';
+import { maskMalaysianIc } from '@/lib/evidenceHash';
 import { t, toLanguage, type MessageKey } from '@/lib/i18n';
 
 
@@ -52,10 +57,7 @@ export default async function TenantTenancyPage({
   const tenancy = await prisma.tenancy.findFirst({
     where: {
       id,
-      OR: [
-        { tenantId: session.user.id },
-        { authorizedSignatoryUserId: session.user.id },
-      ],
+      ...tenantReadableTenancyWhere(session.user.id),
     },
     include: {
       room: {
@@ -167,13 +169,24 @@ export default async function TenantTenancyPage({
 
   const property = tenancy.room.property;
   const landlord = property.landlord;
+  const accessLevel = resolveTenantTenancyAccess(
+    {
+      tenantId: tenancy.tenantId,
+      authorizedSignatoryUserId: tenancy.authorizedSignatoryUserId,
+      leasePartyType: tenancy.leasePartyType,
+      corporateOccupants: tenancy.corporateOccupants,
+    },
+    session.user.id,
+  );
+  const isLinkedCorporateOccupantOnly = accessLevel === 'CORPORATE_OCCUPANT';
   const isCorporate = tenancy.leasePartyType === 'CORPORATE';
   const ended = tenancy.status === 'EXPIRED' || tenancy.status === 'TERMINATED';
   const depositAmountNumber = Number(tenancy.depositAmount);
   const signerLabel =
     tenancy.authorizedSignatoryRole?.trim() || 'authorized signatory';
   const isCurrentUserAuthorizedSignatory =
-    !isCorporate || tenancy.authorizedSignatoryUserId === session.user.id;
+    !isLinkedCorporateOccupantOnly &&
+    (!isCorporate || tenancy.authorizedSignatoryUserId === session.user.id);
   const tenantDisplayName =
     isCorporate && tenancy.companyName
       ? tenancy.companyName
@@ -232,6 +245,17 @@ export default async function TenantTenancyPage({
         }
       />
 
+      {isLinkedCorporateOccupantOnly && (
+        <div className="mb-6 rounded-xl border border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.08)] px-5 py-4">
+          <p className="text-sm font-semibold text-[#E8B84B]">
+            {t('corp_readonly_banner_title', lang)}
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-[#E8B84B]/80">
+            {t('corp_readonly_banner_desc', lang)}
+          </p>
+        </div>
+      )}
+
       {/* 5-step progress timeline */}
       <div className="mb-6 grid gap-2 sm:grid-cols-5">
         {getTenancyStepLabels(lang).map((step, index) => (
@@ -266,7 +290,7 @@ export default async function TenantTenancyPage({
             <h2 className="mt-2 text-xl font-bold text-white">{statusInfo.headline}</h2>
             <p className="mt-2 text-sm text-white/50">{statusInfo.description}</p>
             <div className="mt-4 flex flex-wrap gap-3">
-              {tenancy.agreement?.status === 'FINALIZED' && (
+              {tenancy.agreement?.status === 'FINALIZED' && !isLinkedCorporateOccupantOnly && (
                 <a
                   href="#agreement-section"
                   className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] text-[#1C2740] text-sm font-medium px-4 py-2.5 rounded-lg transition-colors"
@@ -300,33 +324,37 @@ export default async function TenantTenancyPage({
               </svg>
               Condition Reports
             </Link>
-            <Link
-              href="/dashboard/tenant/payments"
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
-              Payments
-            </Link>
-            <Link
-              href={tenantMessagesHref(tenancy.id)}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-              </svg>
-              Messages
-            </Link>
-            <Link
-              href={`/dashboard/tenant/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
-              </svg>
-              Maintenance
-            </Link>
+            {!isLinkedCorporateOccupantOnly && (
+              <>
+                <Link
+                  href="/dashboard/tenant/payments"
+                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
+                >
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                  Payments
+                </Link>
+                <Link
+                  href={tenantMessagesHref(tenancy.id)}
+                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
+                >
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                  </svg>
+                  Messages
+                </Link>
+                <Link
+                  href={`/dashboard/tenant/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`}
+                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
+                >
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
+                  </svg>
+                  Maintenance
+                </Link>
+              </>
+            )}
           </div>
         </aside>
       </div>
@@ -425,7 +453,13 @@ export default async function TenantTenancyPage({
                   </p>
                   <p className="text-xs text-white/50 mt-0.5">
                     {signerLabel}
-                    {tenancy.authorizedSignatoryIC ? ` · ${tenancy.authorizedSignatoryIC}` : ''}
+                    {tenancy.authorizedSignatoryIC
+                      ? ` · ${
+                          isLinkedCorporateOccupantOnly
+                            ? maskMalaysianIc(tenancy.authorizedSignatoryIC)
+                            : tenancy.authorizedSignatoryIC
+                        }`
+                      : ''}
                   </p>
                   {tenancy.authorizedSignatoryUser?.email && (
                     <p className="text-xs text-white/40 mt-0.5">
@@ -439,6 +473,8 @@ export default async function TenantTenancyPage({
               tenancyId={tenancy.id}
               initialOccupants={tenancy.corporateOccupants}
               canManage={isCurrentUserAuthorizedSignatory && !ended}
+              maskOtherIcs={isLinkedCorporateOccupantOnly}
+              currentUserId={session.user.id}
             />
           </>
         )}
@@ -451,7 +487,7 @@ export default async function TenantTenancyPage({
         />
 
         {/* ── Deposit payment section — shown for PENDING and ACTIVE tenancies ── */}
-        {(tenancy.status === 'PENDING' || tenancy.status === 'ACTIVE') && (
+        {!isLinkedCorporateOccupantOnly && (tenancy.status === 'PENDING' || tenancy.status === 'ACTIVE') && (
           <div className="space-y-4">
             <LandlordPaymentInfoCard
               landlordName={landlord.name}
@@ -721,6 +757,7 @@ export default async function TenantTenancyPage({
         {/* Deposit settlement — shown when landlord has initiated the process */}
         {tenancy.depositRefund && (
           <TenantDepositReview
+            readOnly={isLinkedCorporateOccupantOnly}
             refund={{
               id: tenancy.depositRefund.id,
               status: tenancy.depositRefund.status,
@@ -799,6 +836,7 @@ export default async function TenantTenancyPage({
             <TenancyBlockchainPanel
               tenancyId={tenancy.id}
               initialAnchors={anchorItems}
+              readOnly={isLinkedCorporateOccupantOnly}
             />
           );
         })()}
@@ -810,6 +848,7 @@ export default async function TenantTenancyPage({
             monthlyRent={Number(tenancy.monthlyRent)}
             durationMonths={calculateDurationMonths(tenancy.startDate, tenancy.endDate)}
             canRemove={tenancy.agreement.stampUploadedById === session.user.id}
+            readOnly={isLinkedCorporateOccupantOnly}
             initialCertificateUrl={
               tenancy.agreement.stampCertificateUrl
                 ? stampCertificateFileHref(tenancy.agreement.id)

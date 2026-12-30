@@ -25,6 +25,7 @@ export interface AnchorPanelItem {
 interface Props {
   tenancyId: string;
   initialAnchors: AnchorPanelItem[];
+  readOnly?: boolean;
 }
 
 const STATUS_BADGE: Record<AnchorPanelItem['status'], string> = {
@@ -40,7 +41,11 @@ function shortHex(value: string, start = 10, end = 8): string {
   return `${value.slice(0, start)}…${value.slice(-end)}`;
 }
 
-export default function TenancyBlockchainPanel({ tenancyId, initialAnchors }: Props) {
+export default function TenancyBlockchainPanel({
+  tenancyId,
+  initialAnchors,
+  readOnly = false,
+}: Props) {
   const { t } = useT();
   const toast = useToast();
   const [anchors, setAnchors] = useState<AnchorPanelItem[]>(initialAnchors);
@@ -242,7 +247,7 @@ export default function TenancyBlockchainPanel({ tenancyId, initialAnchors }: Pr
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {!a.isLegacyFallback && (
+                  {!readOnly && !a.isLegacyFallback && (
                     <button
                       type="button"
                       disabled={busyId !== null}
@@ -252,7 +257,7 @@ export default function TenancyBlockchainPanel({ tenancyId, initialAnchors }: Pr
                       {busyId === `verify:${a.id}` ? t('chain_verifying') : t('chain_verify_btn')}
                     </button>
                   )}
-                  {canRetry && (
+                  {!readOnly && canRetry && (
                     <button
                       type="button"
                       disabled={busyId !== null}
@@ -273,6 +278,10 @@ export default function TenancyBlockchainPanel({ tenancyId, initialAnchors }: Pr
             );
           })}
         </div>
+      )}
+
+      {readOnly && (
+        <p className="text-[11px] text-[#E8B84B]/85">{t('corp_readonly_chain_note')}</p>
       )}
     </div>
   );

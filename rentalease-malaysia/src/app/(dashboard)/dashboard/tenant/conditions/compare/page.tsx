@@ -6,8 +6,9 @@ import { prisma } from '@/lib/prisma'
 import Link from 'next/link'
 import ConditionComparisonView from '@/components/ui/ConditionComparisonView'
 import { groupPhotosForComparison } from '@/lib/compareConditionReports'
-import { buildTenantConditionTenancyQuery } from '@/lib/conditionReports'
+import { buildTenantReadableConditionTenancyQuery } from '@/lib/conditionReports'
 import { conditionPhotoFileHref } from '@/lib/privateFiles'
+import { t, toLanguage } from '@/lib/i18n'
 
 export default async function TenantCompareConditionsPage({
   searchParams,
@@ -16,10 +17,11 @@ export default async function TenantCompareConditionsPage({
 }) {
   const session = await getServerSession(authOptions)
   if (!session || session.user.role !== 'TENANT') redirect('/login')
+  const lang = toLanguage(session.user.language)
 
   const { tenancyId } = await searchParams
   const tenancy = await prisma.tenancy.findFirst(
-    buildTenantConditionTenancyQuery(session.user.id, tenancyId),
+    buildTenantReadableConditionTenancyQuery(session.user.id, tenancyId),
   )
 
   if (!tenancy) notFound()
@@ -96,22 +98,22 @@ export default async function TenantCompareConditionsPage({
   const tenantDisplayName =
     tenancy.leasePartyType === 'CORPORATE' && tenancy.companyName
       ? tenancy.companyName
-      : (session.user.name ?? 'Tenant')
+      : (session.user.name ?? t('cond_fallback_tenant', lang))
 
   return (
     <div>
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href={backHref} className="hover:text-[#C49A3C] transition-colors">
-          Condition Reports
+          {t('cond_breadcrumb_reports', lang)}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Compare</span>
+        <span className="text-white/70 font-medium">{t('cond_breadcrumb_compare', lang)}</span>
       </div>
 
       <ConditionComparisonView
         moveInReport={{
           createdAt: moveInReport.createdAt.toISOString(),
-          createdByName: moveInReport.createdBy.name ?? 'Unknown',
+          createdByName: moveInReport.createdBy.name ?? t('cond_unknown', lang),
           status: moveInReport.status,
           photoCount: moveInReport.photos.length,
           electricityMeterKwh: moveInReport.electricityMeterKwh !== null ? Number(moveInReport.electricityMeterKwh) : null,
@@ -120,7 +122,7 @@ export default async function TenantCompareConditionsPage({
         }}
         moveOutReport={{
           createdAt: moveOutReport.createdAt.toISOString(),
-          createdByName: moveOutReport.createdBy.name ?? 'Unknown',
+          createdByName: moveOutReport.createdBy.name ?? t('cond_unknown', lang),
           status: moveOutReport.status,
           photoCount: moveOutReport.photos.length,
           electricityMeterKwh: moveOutReport.electricityMeterKwh !== null ? Number(moveOutReport.electricityMeterKwh) : null,

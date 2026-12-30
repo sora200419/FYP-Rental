@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireActiveSession } from '@/lib/authz';
-import { canManageCorporateOccupants } from '@/lib/corporate-tenancy-access';
+import {
+  canManageCorporateOccupants,
+  linkedCorporateOccupantWhere,
+} from '@/lib/corporate-tenancy-access';
+import { maskMalaysianIc } from '@/lib/evidenceHash';
 
 type ActorRole = 'LANDLORD' | 'TENANT' | 'ADMIN';
 
@@ -55,11 +59,24 @@ export async function GET(
   const { session } = auth;
 
   const { id } = await params;
-  const tenancy = await getManageableCorporateTenancy(
-    id,
-    session.user.id,
-    session.user.role as ActorRole,
-  );
+  const actorId = session.user.id;
+  const actorRole = session.user.role as ActorRole;
+
+  const tenancy = await prisma.tenancy.findFirst({
+    where: {
+      id,
+      leasePartyType: 'CORPORATE',
+      OR: [
+        { room: { property: { landlordId: actorId } } },
+        { authorizedSignatoryUserId: actorId },
+        linkedCorporateOccupantWhere(actorId),
+      ],
+    },
+    select: {
+      id: true,
+      authorizedSignatoryUserId: true,
+    },
+  });
 
   if (!tenancy) {
     return NextResponse.json(
@@ -67,6 +84,11 @@ export async function GET(
       { status: 404 },
     );
   }
+
+  const canManage = canManageCorporateOccupants({
+    actorRole,
+    isAuthorizedSignatory: tenancy.authorizedSignatoryUserId === actorId,
+  });
 
   const occupants = await prisma.corporateOccupant.findMany({
     where: { tenancyId: id },
@@ -78,7 +100,20 @@ export async function GET(
     orderBy: { createdAt: 'asc' },
   });
 
-  return NextResponse.json(occupants);
+  const payload = canManage
+    ? occupants
+    : occupants.map((occupant) =>
+        occupant.linkedUserId === actorId
+          ? occupant
+          : {
+              ...occupant,
+              icNumber: occupant.icNumber
+                ? maskMalaysianIc(occupant.icNumber)
+                : null,
+            },
+      );
+
+  return NextResponse.json(payload);
 }
 
 export async function POST(

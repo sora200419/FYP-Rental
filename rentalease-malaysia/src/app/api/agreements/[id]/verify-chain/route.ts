@@ -11,8 +11,14 @@ import {
   retryOrSyncAnchor,
 } from '@/lib/blockchainAnchors';
 import { anchorRetryRateLimit, enforceLimit } from '@/lib/ratelimit';
+import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 
-function agreementAccessWhere(id: string, userId: string, isAdmin: boolean) {
+function agreementAccessWhere(
+  id: string,
+  userId: string,
+  isAdmin: boolean,
+  allowCorporateOccupant = false,
+) {
   return {
     id,
     ...(isAdmin
@@ -23,6 +29,7 @@ function agreementAccessWhere(id: string, userId: string, isAdmin: boolean) {
               { room: { property: { landlordId: userId } } },
               { tenantId: userId },
               { authorizedSignatoryUserId: userId },
+              ...(allowCorporateOccupant ? [linkedCorporateOccupantWhere(userId)] : []),
             ],
           },
         }),
@@ -41,7 +48,7 @@ export async function GET(
   const isAdmin = session.user.role === 'ADMIN';
 
   const agreement = await prisma.agreement.findFirst({
-    where: agreementAccessWhere(id, session.user.id, isAdmin),
+    where: agreementAccessWhere(id, session.user.id, isAdmin, true),
     select: {
       id: true,
       rawContent: true,

@@ -15,6 +15,7 @@ export async function GET(
   const { session } = auth;
 
   const { agreementId } = await params;
+  const userId = session.user.id;
   const agreement = await prisma.agreement.findUnique({
     where: { id: agreementId },
     select: {
@@ -24,14 +25,20 @@ export async function GET(
         select: {
           tenantId: true,
           authorizedSignatoryUserId: true,
+          leasePartyType: true,
           room: { select: { property: { select: { landlordId: true } } } },
+          corporateOccupants: {
+            where: { linkedUserId: userId, status: 'LINKED' },
+            select: { id: true },
+          },
         },
       },
     },
   });
 
-  const userId = session.user.id;
   const tenancy = agreement?.tenancy;
+  const isCorporateOccupant =
+    tenancy?.leasePartyType === 'CORPORATE' && tenancy.corporateOccupants.length > 0;
   const allowed =
     agreement &&
     agreement.stampCertificateUrl &&
@@ -40,6 +47,7 @@ export async function GET(
     (session.user.role === 'ADMIN' ||
       tenancy.tenantId === userId ||
       tenancy.authorizedSignatoryUserId === userId ||
+      isCorporateOccupant ||
       tenancy.room.property.landlordId === userId);
 
   if (!allowed) {
