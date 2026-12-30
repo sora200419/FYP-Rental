@@ -31,8 +31,8 @@ If your provider gives you a pooled connection string (pgBouncer), use the direc
 ## 3. Health check, E2E & CI
 
 - **`GET /api/health`** (excluded from NextAuth proxy middleware in `src/proxy.ts`): probes PostgreSQL with `SELECT 1` and returns `200 ok` or `503 degraded` along with boolean-only integration configuration flags (including `sentryConfigured`) and `Cache-Control: no-store`. Never exposes secrets or raw error strings.
-- **Playwright E2E** (`npm run test:e2e`): verifies DB-free core flows (landing EN/BM cookie persistence, Stamp Duty calculator, `/privacy` & `/terms`, SEO routes, `/verify` Web Crypto SHA-256, auth redirects, `/login` BM toggle, `/register` consent validation). Optionally set `E2E_LANDLORD_EMAIL` and `E2E_LANDLORD_PASSWORD` to include the authenticated landlord smoke test.
-- **GitHub Actions CI** (`.github/workflows/ci.yml`): uses Node 24-native actions (`actions/checkout@v7`, `actions/setup-node@v7`) to run `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, and `npm run build` on every push and PR to `main`.
+- **Playwright E2E** (`npm run test:e2e`): verifies 8 DB-free core flows (landing EN/BM cookie persistence, Stamp Duty calculator, `/privacy` & `/terms`, SEO routes, `/verify` Web Crypto SHA-256, auth redirects, `/login` BM toggle, `/register` consent validation & BM cookie persistence). Optionally set `E2E_LANDLORD_EMAIL` and `E2E_LANDLORD_PASSWORD` to include the authenticated landlord smoke test.
+- **GitHub Actions CI** (`.github/workflows/ci.yml`): uses Node 24-native actions (`actions/checkout@v7`, `actions/setup-node@v7`) to run `prisma validate`, `prisma generate`, `npm run typecheck`, `npm run lint:strict`, `npm test` across default / `Asia/Kuala_Lumpur` / `America/Los_Angeles` timezones, `npm run build`, and DB-free Playwright E2E (`npm run test:e2e`) on every push and PR to `main`.
 
 ## 4. Cron
 

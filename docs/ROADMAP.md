@@ -6,9 +6,9 @@ Suggested improvements, ordered by value for an FYP demo and for real-world feas
 
 | Item | Why |
 |---|---|
-| ✅ **CI on every push.** GitHub Actions workflow (`.github/workflows/ci.yml`, Node 24 actions v7) running `prisma validate`, `typecheck`, `lint:strict`, 3-TZ `npm test`, and `next build`. | Catches regressions before deployment. |
+| ✅ **CI on every push.** GitHub Actions workflow (`.github/workflows/ci.yml`, Node 24 actions v7) running `prisma validate`, `typecheck`, `lint:strict`, 3-TZ `npm test`, `npm run build`, and DB-free Playwright E2E (`npm run test:e2e`). | Catches regressions before deployment. |
 | ✅ **Seed script with demo accounts.** `prisma/seed.ts` (admin, landlord, verified property, two rooms, tenants, demo milestones). | One-command demo setup. |
-| ✅ **Route-level + E2E tests for core flows** (Vitest unit + mocked API integration across UTC/MYT/PST, plus Playwright E2E core flows). | Next step: expand authenticated Playwright coverage with ephemeral Postgres in CI. |
+| ✅ **Route-level + E2E tests for core flows** (Vitest unit + mocked API integration across UTC/MYT/PST, plus Playwright E2E core flows running in GitHub Actions CI). | Next step: expand authenticated Playwright coverage with ephemeral Postgres in CI. |
 | ✅ **Private storage for all sensitive documents.** KYC, DuitNow QR, signature/payment/deposit/refund proofs, LHDN stamp certificates, condition photos, maintenance photos, and chat attachments all use Cloudinary `authenticated` assets via `/api/files/*`. | Run `scripts/make-private-assets.ts` once for any legacy public uploads. |
 | ✅ **Move admin bootstrap into a script.** | Done: runs via `deploy:migrate` or `build:vercel`. |
 
@@ -20,11 +20,11 @@ Suggested improvements, ordered by value for an FYP demo and for real-world feas
 - **Shared formatting and UI primitives.** Move duplicated `formatRM` / `formatDate` helpers to `src/lib/format.ts` and extract generic `ProofUploader` / `ReviewCard` components.
 - ✅ **Reliable background work.** `after()` is now used for email verification, password reset, and blockchain anchoring hooks.
 - ✅ **Observability & error boundaries.** Optional PDPA-scrubbed `@sentry/nextjs` instrumentation (`src/lib/observability.ts`), `global-error.tsx`, and `error.tsx`.
-- **Split `AgreementViewer.tsx`** into reader, red-flags, history and signing-audit components, and finish moving it to the dark theme.
+- ✅ **Split `AgreementViewer.tsx`** into modular reader, red-flags, history, and signing-audit components (`src/components/ui/agreement/*`) with dark-theme styling and EN/BM UI localization.
 
 ## 3. Product features that strengthen the project
 
-- ✅ **Cookie-persisted Bahasa Malaysia UI** — landing page, public `/verify`, auth screens (`/login`, `/register`, `/forgot-password`, `/reset-password`), shell, wizard chrome, dashboards, statuses, email verification banner, stamping card, payments export, maintenance, late fees, meter readings, and tenant tenancy pages. Next: agreement editor, wizard step internals, condition reports, deposit settlement, and admin tools.
+- ✅ **Cookie-persisted Bahasa Malaysia UI** — full EN/BM UI coverage across landing page, public `/verify`, auth screens (`/login`, `/register`, `/forgot-password`, `/reset-password`), shell, 6-step policy wizard internals, agreement editor/actions, condition reports, deposit settlement, dashboards, statuses, email verification banner, stamping card, payments export, maintenance, late fees, meter readings, tenant tenancy/corporate read-only views, pagination, and Admin dashboard & tools. (Formal legal agreement text remains English-only with EN/BM summaries and red flags.)
 - ✅ **Multi-tenancy tenant view** — `/dashboard/tenant/tenancy` list plus `/dashboard/tenant/tenancy/[id]`.
 - ✅ **Landlord-side cancellation** of invitations and not-yet-started tenancies, and expiry of unanswered invitations after 30 days. Next: expiry of stale `PENDING` tenancies.
 - ✅ **Property editing**, including resubmission after an admin rejection.
@@ -33,7 +33,7 @@ Suggested improvements, ordered by value for an FYP demo and for real-world feas
 - ✅ **Pagination and filters** on landlord payments (plus CSV tax export), admin users, admin properties, and the audit log.
 - ✅ **Email verification & PDPA consent** — `/verify-email`, hashed tokens, `/privacy`, `/terms`, and unified anti-enumeration registration errors.
 - ✅ **Maintenance tickets, late penalty calculation & private chat attachments** (Route C) — `MaintenanceTicket` workflow with SLA deadlines, overdue penalty calculation with waive/restore audit trail, and private image/PDF chat attachments.
-- **Corporate occupants.** Give linked occupants read access to their tenancy, or remove the linking feature.
+- ✅ **Corporate occupants (read-only access)** — `LINKED` corporate occupants can view tenancy details, finalized agreement PDFs, condition reports/photos, deposit review, blockchain anchors, evidence bundles, and masked occupant rosters while signing, payments, messaging, and edits stay restricted to the authorized signatory.
 
 ## 4. Feasibility and scale notes
 

@@ -46,10 +46,10 @@ flowchart TD
 | Area | What it does |
 |---|---|
 | Accounts, Verification & KYC | Registration with Malaysian IC validation, unified anti-enumeration conflict errors, mandatory Terms & PDPA 2010 consent timestamps, hashed 24-hour email verification links (`/verify-email`) with resend support (optional login gate via `REQUIRE_EMAIL_VERIFICATION`), in-app password change (revokes stale JWTs via `passwordChangedAt`), password reset by email, and admin-reviewed MyKad KYC (`authenticated` private storage). |
-| Bilingual EN / BM Parity | Cookie-persisted (`re_lang`) English and Bahasa Malaysia across landing page, public `/verify`, auth screens (`/login`, `/register`, `/forgot-password`, `/reset-password`), dashboard shell, agreement wizard chrome, notifications, banners, statuses, payments, maintenance, late fees, stamp duty calculator, meter readings, and LHDN stamping card. |
+| Bilingual EN / BM Parity | Cookie-persisted (`re_lang`) English and Bahasa Malaysia across landing page, public `/verify`, auth screens (`/login`, `/register`, `/forgot-password`, `/reset-password`), dashboard shell, 6-step policy wizard internals, agreement editor/actions, condition reports, deposit settlement, notifications, banners, statuses, payments, maintenance, late fees, stamp duty calculator, meter readings, LHDN stamping card, pagination, and Admin dashboard & tools. (Formal legal agreement text remains English-only paired with EN/BM summaries and red flags.) |
 | Properties & Rooms | Multi-room properties with individual rent, furnishing, and bathroom types; admin ownership verification; photo galleries; editing and resubmission after rejection. |
-| Tenancies | Lifecycle `INVITED → PENDING → ACTIVE → EXPIRED / TERMINATED` for individual and corporate tenants, co-tenants, renewal, early termination, status filters, and pagination. |
-| AI Agreement & Stamp Duty | Six-step policy wizard feeding Anthropic Claude (`claude-haiku-5-5`) with Malaysian statutory references (Contracts Act 1950, Specific Relief Act 1950 s.7(2), Distress Act 1951, Stamp Act 1949 Item 49(a), NLC Act 828, PDPA 2010). MyKad numbers are redacted before leaving the server. Includes a live LHDN Stamp Duty Estimator (Finance Act 2024 rates). |
+| Tenancies & Corporate Read-Only Access | Lifecycle `INVITED → PENDING → ACTIVE → EXPIRED / TERMINATED` for individual and corporate tenants, co-tenants, **read-only access for `LINKED` corporate occupants** (masked sibling ICs, read-only PDFs/reports/anchors/evidence bundle; writes reserved for authorized signatory), renewal, early termination, status filters, and pagination. |
+| AI Agreement & Stamp Duty | Six-step policy wizard feeding Anthropic Claude (`claude-haiku-5-5`) with Malaysian statutory references (Contracts Act 1950, Specific Relief Act 1950 s.7(2), Distress Act 1951, Stamp Act 1949 Item 49(a), NLC Act 828, PDPA 2010), rendered by a modular dark-themed `AgreementViewer` (`src/components/ui/agreement/*`). MyKad numbers are redacted before leaving the server. Includes a live LHDN Stamp Duty Estimator (Finance Act 2024 rates). |
 | Signing & LHDN Stamping | Digital tenant consent plus signed hard-copy scan upload and landlord approval, recording SHA-256 hash, timestamp, and IP. Post-signing LHDN 30-day stamping countdown, s.47A penalty warning, private Stamp Certificate upload/proxy, and Sepolia anchoring. |
 | Multi-Milestone Blockchain & `/verify` | Dedicated `BlockchainAnchor` ledger for `AGREEMENT_TEXT`, `SIGNATURE_PROOF`, `CONDITION_REPORT`, `DEPOSIT_SETTLEMENT`, and `STAMP_CERTIFICATE`. Includes a zero-upload public verification portal (`/verify` using browser Web Crypto SHA-256 + `/api/verify/public`), manual retry endpoint, and Evidence Bundle PDF/JSON export. |
 | Payments, Late Penalties & Tax Export | Private bank/DuitNow QR sharing, deposit & monthly rent proofs, automatic rent schedule, official **PDF rent receipts** for `PAID` months, server-computed overdue late penalties honoring agreement grace period with landlord **waive/restore audit trail**, year/status filters, pagination (20/page), and formula-injection-safe UTF-8 BOM LHDN rental income **CSV export**. |
@@ -57,7 +57,7 @@ flowchart TD
 | Condition Reports & Deposit Settlement | Move-in, inspection, and move-out reports with **private authenticated photo streaming** (`/api/files/condition-photos/[photoId]` with `DRAFT` isolation), TNB electricity (kWh) & water (m³) meter readings, non-GPS EXIF timestamp/camera preservation, side-by-side comparison, deduction proposals, dispute workflow, and private refund proof uploads. |
 | Private Chat Attachments & Cron | Paginated tenancy message thread supporting `multipart/form-data` JPG/PNG/WebP/PDF attachments streamed privately via `/api/files/message-attachments/[messageId]`. Daily Vercel cron covers tenancy expiry (30d/7d), stale invitations, anchor retries, rent due-soon (3d), overdue rent (days 1/7/14), and LHDN stamping alerts (7d left / 1d overdue). |
 | Observability, Legal & SEO | Optional **Sentry** (`@sentry/nextjs`) instrumentation across server, edge, client, `error.tsx`, and `global-error.tsx` with PDPA-safe IC/Bearer/token scrubbing (`src/lib/observability.ts`), dynamic CSP origin, `/api/health` readiness endpoint (`sentryConfigured`), public `/privacy` & `/terms`, dynamic `icon.tsx`, `apple-icon.tsx`, `opengraph-image.tsx`, `robots.ts`, and `sitemap.ts`. |
-| Admin & Ops | Paginated KYC queue, property verification, user management (verify, revoke, suspend, delete), audit log, idempotent demo seed (`prisma/seed.ts`), and Node 24-native GitHub Actions CI. |
+| Admin & Ops | Bilingual paginated KYC queue, property verification, user management (verify, revoke, suspend, delete), audit log, idempotent demo seed (`prisma/seed.ts`), and Node 24-native GitHub Actions CI with Playwright E2E. |
 
 ## Tech Stack
 
@@ -75,13 +75,13 @@ flowchart TD
 | Observability | Sentry (`@sentry/nextjs`, optional) with PDPA 2010 event scrubbing |
 | PDF | `@react-pdf/renderer` (Agreements, Official Rent Receipts, Evidence Bundles) |
 | Validation | zod 4, react-hook-form |
-| Testing & CI | Vitest (unit + API route integration across UTC, MYT, PST), Playwright E2E, GitHub Actions |
+| Testing & CI | Vitest (unit + API route integration across UTC, MYT, PST), Playwright E2E in GitHub Actions CI |
 
 ## Repository Layout
 
 ```text
 .
-├── .github/workflows/ci.yml   CI pipeline (validate, typecheck, strict lint, 3-TZ tests, build)
+├── .github/workflows/ci.yml   CI pipeline (validate, typecheck, strict lint, 3-TZ tests, build, Playwright E2E)
 ├── README.md
 ├── Project_Limitations.docx   Post-upgrade limitations document
 ├── docs/                      Architecture, deployment, audit, and roadmap documentation
