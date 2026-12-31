@@ -3,6 +3,7 @@ import { getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import { PageHeader, StatCard } from '@/components/ui/RedesignPrimitives';
 import { AdminNav } from '@/components/ui/AdminTabBar';
+import RevokeButton from '@/components/ui/RevokeButton';
 import SuspendButton from '@/components/ui/SuspendButton';
 import DeleteUserButton from '@/components/ui/DeleteUserButton';
 import PaginationNav from '@/components/ui/PaginationNav';
@@ -231,6 +232,9 @@ export default async function AdminUsersPage({
                   </div>
                   {!user.deletedAt && (
                     <div className="flex shrink-0 items-center gap-2">
+                      {user.isVerified && (
+                        <RevokeButton revokeUrl={`/api/admin/users/${user.id}/revoke`} />
+                      )}
                       <SuspendButton
                         userId={user.id}
                         userName={user.name}

@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import NewTenancyForm from './NewTenancyForm';
 import Link from 'next/link';
+import { formatRM } from '@/lib/money';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function NewTenancyPage({
   searchParams,
@@ -11,6 +13,7 @@ export default async function NewTenancyPage({
 }) {
   const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { roomId } = await searchParams;
 
@@ -18,16 +21,15 @@ export default async function NewTenancyPage({
     return (
       <div className="max-w-2xl">
         <div className="bg-[rgba(251,191,36,0.08)] border border-[rgba(251,191,36,0.25)] rounded-xl p-6">
-          <p className="font-semibold text-[#E8B84B]">No room selected</p>
+          <p className="font-semibold text-[#E8B84B]">{t('ten_new_no_room_title', lang)}</p>
           <p className="text-sm text-[#E8B84B] mt-1">
-            Please go to a property, select an available room, and click
-            &ldquo;Create Tenancy&rdquo; from there.
+            {t('ten_new_no_room_desc', lang)}
           </p>
           <Link
             href="/dashboard/landlord/properties"
             className="inline-block mt-4 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] text-sm font-semibold px-5 py-2.5 rounded-lg transition-colors"
           >
-            Go to Properties
+            {t('ten_list_go_properties', lang)}
           </Link>
         </div>
       </div>
@@ -56,15 +58,15 @@ export default async function NewTenancyPage({
     return (
       <div className="max-w-2xl">
         <div className="bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-xl p-6">
-          <p className="font-semibold text-[#f87171]">Room not found</p>
+          <p className="font-semibold text-[#f87171]">{t('ten_new_not_found_title', lang)}</p>
           <p className="text-sm text-[#f87171] mt-1">
-            This room does not exist or does not belong to your account.
+            {t('ten_new_not_found_desc', lang)}
           </p>
           <Link
             href="/dashboard/landlord/properties"
             className="inline-block mt-4 text-sm text-[#f87171] hover:underline"
           >
-            ← Back to Properties
+            {t('ten_new_back_properties', lang)}
           </Link>
         </div>
       </div>
@@ -78,32 +80,28 @@ export default async function NewTenancyPage({
           href="/dashboard/landlord/tenancies"
           className="hover:text-[#C49A3C] transition-colors"
         >
-          Tenancies
+          {t('ten_list_title', lang)}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Create New Tenancy</span>
+        <span className="text-white/70 font-medium">{t('ten_new_breadcrumb', lang)}</span>
       </div>
 
       <div className="bg-[rgba(196,154,60,0.06)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4 mb-5">
         <p className="text-xs text-[#C49A3C] uppercase tracking-wider font-semibold mb-1">
-          Creating tenancy for
+          {t('ten_new_creating_for', lang)}
         </p>
         <p className="font-semibold text-[#C49A3C]">{room.label}</p>
         <p className="text-sm text-[#C49A3C] mt-0.5">
           {room.property.address}, {room.property.city} — {room.property.type}
         </p>
         <p className="text-xs text-[#C49A3C] mt-1">
-          Default rent: RM{' '}
-          {Number(room.rentAmount).toLocaleString('en-MY', {
-            minimumFractionDigits: 2,
-          })}
-          /month
+          {t('ten_new_default_rent', lang, { amount: formatRM(room.rentAmount) })}
         </p>
         <Link
           href={`/dashboard/landlord/properties/${room.property.id}`}
           className="text-xs text-[#C49A3C] hover:underline mt-2 inline-block"
         >
-          ← Change room
+          {t('ten_new_change_room', lang)}
         </Link>
       </div>
 

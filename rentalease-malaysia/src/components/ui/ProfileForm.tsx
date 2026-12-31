@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { useToast } from './ToastProvider';
 import { safeParseJson } from '@/lib/safeJson';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props {
   // Pre-filled from the server component — the current stored values
@@ -33,6 +34,7 @@ export default function ProfileForm({
 }: Props) {
   const router = useRouter();
   const toast = useToast();
+  const { t } = useT();
   const { update: updateSession } = useSession();
 
   const [name, setName] = useState(initialName);
@@ -84,20 +86,20 @@ export default function ProfileForm({
       const data = await safeParseJson<{ error?: string }>(res);
 
       if (!res.ok) {
-        const msg = data?.error || 'Failed to update profile.';
+        const msg = data?.error || t('prof_update_failed');
         setError(msg);
         toast.error(msg);
         return;
       }
 
       setSuccess(true);
-      toast.success('Profile updated successfully.');
+      toast.success(t('prof_update_success'));
       // Push the new name into the JWT token so the sidebar updates immediately
       await updateSession({ name: name.trim() });
       router.refresh();
       setTimeout(() => setSuccess(false), 4000);
     } catch {
-      const msg = 'Network error. Please try again.';
+      const msg = t('prof_network_error');
       setError(msg);
       toast.error(msg);
     } finally {
@@ -113,12 +115,12 @@ export default function ProfileForm({
       {/* ── Basic Info ──────────────────────────────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-white/30 uppercase tracking-wider mb-4">
-          Basic Information
+          {t('prof_basic_info')}
         </p>
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-white/70 mb-1">
-              Full Name
+              {t('prof_full_name')}
             </label>
             <input
               type="text"
@@ -132,7 +134,7 @@ export default function ProfileForm({
 
           <div>
             <label className="block text-sm font-medium text-white/70 mb-1">
-              Email Address
+              {t('prof_email')}
             </label>
             {/* Email is read-only — displayed for reference but not editable
                 because changing it would require re-validating the NextAuth session */}
@@ -143,19 +145,19 @@ export default function ProfileForm({
               className="w-full rounded-lg border border-white/5 bg-white/[0.03] px-4 py-2.5 text-sm text-white/30 cursor-not-allowed"
             />
             <p className="text-xs text-white/30 mt-1">
-              Email cannot be changed after registration.
+              {t('prof_email_locked_hint')}
             </p>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-white/70 mb-1">
-              Phone Number
+              {t('prof_phone')}
             </label>
             <input
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="e.g. 012-3456789"
+              placeholder={t('prof_phone_placeholder')}
               className={inputClass}
             />
           </div>
@@ -165,7 +167,7 @@ export default function ProfileForm({
       {/* ── Identity Verification ───────────────────────────────────────── */}
       <div>
         <p className="text-xs font-semibold text-white/30 uppercase tracking-wider mb-4">
-          Identity Verification
+          {t('prof_identity_section')}
         </p>
 
         {/* PDPA notice — explaining why we collect this and how it's used.
@@ -173,21 +175,16 @@ export default function ProfileForm({
             around secure document management and PDPA 2010 compliance. */}
         <div className="bg-[rgba(196,154,60,0.06)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4 mb-4">
           <p className="text-[#C49A3C] text-sm font-medium mb-1">
-            Why we collect your IC number
+            {t('prof_ic_notice_title')}
           </p>
           <p className="text-white/50 text-xs leading-relaxed">
-            Your Malaysian IC (MyKad) number is used solely to populate the
-            party identification clause in your tenancy agreement, as required
-            under Malaysian tenancy law. This information is stored securely and
-            protected under the Personal Data Protection Act 2010 (PDPA). It
-            will never be shared with third parties and is only visible to your
-            landlord within the generated agreement document.
+            {t('prof_ic_notice_body')}
           </p>
         </div>
 
         <div>
           <label className="block text-sm font-medium text-white/70 mb-1">
-            Malaysian IC Number (MyKad)
+            {t('prof_ic_label')}
           </label>
           {icLocked ? (
             <>
@@ -198,7 +195,7 @@ export default function ProfileForm({
                 className="w-full rounded-lg border border-white/5 bg-white/[0.03] px-4 py-2.5 text-sm text-white/30 cursor-not-allowed"
               />
               <p className="text-xs text-white/30 mt-1">
-                IC number cannot be changed after saving.
+                {t('prof_ic_locked_hint')}
               </p>
             </>
           ) : (
@@ -213,13 +210,13 @@ export default function ProfileForm({
                   if (digits.length > 8) formatted = formatted.slice(0, 9) + '-' + digits.slice(8);
                   setIcNumber(formatted);
                 }}
-                placeholder="e.g. 901231-14-5678"
+                placeholder={t('prof_ic_placeholder')}
                 maxLength={14}
                 className={inputClass}
               />
               {kycStatus === 'REJECTED' && (
                 <p className="text-xs text-[#E8B84B] mt-1">
-                  Your KYC was rejected. You may correct your IC number before resubmitting.
+                  {t('prof_ic_rejected_hint')}
                 </p>
               )}
             </>
@@ -235,12 +232,10 @@ export default function ProfileForm({
                 : 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]'
             }`}
           >
-            {role === 'LANDLORD' ? 'Landlord' : 'Tenant'}
+            {role === 'LANDLORD' ? t('role_LANDLORD') : t('role_TENANT')}
           </span>
           <p className="text-xs text-white/40">
-            {role === 'TENANT'
-              ? 'Your IC number will appear in tenancy agreements as the Tenant party.'
-              : 'Your IC number will appear in tenancy agreements as the Landlord party.'}
+            {role === 'TENANT' ? t('prof_role_hint_tenant') : t('prof_role_hint_landlord')}
           </p>
         </div>
       </div>
@@ -254,9 +249,8 @@ export default function ProfileForm({
 
       {success && (
         <div className="bg-[rgba(74,222,128,0.08)] border border-[rgba(74,222,128,0.25)] text-[#4ade80] text-sm rounded-lg px-4 py-3">
-          Profile updated successfully.
-          {icNumber &&
-            ' Your IC number will appear in newly generated agreements.'}
+          {t('prof_update_success')}
+          {icNumber && t('prof_update_success_ic')}
         </div>
       )}
 
@@ -265,7 +259,7 @@ export default function ProfileForm({
         disabled={isSaving || !hasChanges}
         className="w-full bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] disabled:opacity-40 disabled:cursor-not-allowed text-[#1C2740] font-semibold py-3 rounded-lg transition-opacity hover:opacity-90 text-sm"
       >
-        {isSaving ? 'Saving…' : 'Save Profile'}
+        {isSaving ? t('prof_saving') : t('prof_save_btn')}
       </button>
     </form>
   );

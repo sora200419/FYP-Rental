@@ -8,6 +8,7 @@ const {
   mockDeletePropertyPhoto,
   mockCreateNotification,
   mockSendPaymentApprovedEmail,
+  mockLogAudit,
   mockTx,
   mockPrisma,
 } = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const {
   mockDeletePropertyPhoto: vi.fn(),
   mockCreateNotification: vi.fn(),
   mockSendPaymentApprovedEmail: vi.fn(),
+  mockLogAudit: vi.fn(),
   mockTx: {
     $queryRaw: vi.fn(),
     property: {
@@ -44,6 +46,10 @@ const {
     $transaction: vi.fn(),
     user: {
       findUnique: vi.fn(),
+      update: vi.fn(),
+    },
+    kycSubmission: {
+      updateMany: vi.fn(),
     },
     tenancy: {
       findFirst: vi.fn(),
@@ -89,6 +95,7 @@ vi.mock('@/lib/email', () => ({
   sendTenancyEndingSoonEmail: vi.fn(),
 }));
 vi.mock('@/lib/audit', () => ({
+  logAudit: mockLogAudit,
   getIp: () => '127.0.0.1',
 }));
 vi.mock('@/lib/blockchainAnchors', () => ({
@@ -100,6 +107,7 @@ import { PATCH as finalizePatch } from '@/app/api/agreements/[id]/finalize/route
 import { DELETE as propertyDelete } from '@/app/api/properties/[id]/route';
 import { PATCH as paymentVerifyPatch } from '@/app/api/payments/[id]/verify/route';
 import { GET as cronGet } from '@/app/api/cron/expire-tenancies/route';
+import { PATCH as adminUserRevokePatch } from '@/app/api/admin/users/[id]/revoke/route';
 
 function makeAuthOk(id: string, role: 'LANDLORD' | 'TENANT' | 'ADMIN') {
   return {
@@ -123,11 +131,15 @@ describe('Extreme polish API route guarantees', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPrisma.$transaction.mockImplementation(
-      async (fn: (tx: typeof mockTx) => unknown) => fn(mockTx),
+      async (arg: ((tx: typeof mockTx) => unknown) | Promise<unknown>[]) =>
+        Array.isArray(arg) ? Promise.all(arg) : arg(mockTx),
     );
     mockDeletePropertyPhoto.mockResolvedValue(undefined);
     mockCreateNotification.mockResolvedValue(undefined);
     mockSendPaymentApprovedEmail.mockResolvedValue(undefined);
+    mockLogAudit.mockResolvedValue(undefined);
+    mockPrisma.user.update.mockResolvedValue({});
+    mockPrisma.kycSubmission.updateMany.mockResolvedValue({ count: 1 });
     mockTx.auditLog.create.mockResolvedValue({ id: 'audit-1' });
     mockTx.tenancy.count.mockResolvedValue(0);
     mockTx.room.update.mockResolvedValue({});
@@ -441,6 +453,59 @@ describe('Extreme polish API route guarantees', () => {
             entityId: 'pend-1',
           }),
         }),
+      );
+    });
+  });
+
+  describe('PATCH /api/admin/users/[id]/revoke', () => {
+    it('revokes a verified user, marks APPROVED KYC rejected, logs audit, and notifies the user', async () => {
+      mockRequireActiveSession.mockResolvedValue(makeAuthOk('admin-1', 'ADMIN'));
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: 'landlord-2',
+        role: 'LANDLORD',
+        name: 'Razak',
+        isVerified: true,
+        deletedAt: null,
+      });
+
+      const req = new NextRequest('http://localhost/api/admin/users/landlord-2/revoke', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ reason: 'Blurry MyKad copy — please resubmit.' }),
+      });
+      const res = await adminUserRevokePatch(req, {
+        params: Promise.resolve({ id: 'landlord-2' }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'landlord-2' },
+        data: {
+          isVerified: false,
+          kycRejectedReason: 'Blurry MyKad copy — please resubmit.',
+        },
+      });
+      expect(mockPrisma.kycSubmission.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'landlord-2', status: 'APPROVED' },
+        data: {
+          status: 'REJECTED',
+          rejectedReason: 'Blurry MyKad copy — please resubmit.',
+        },
+      });
+      expect(mockLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorId: 'admin-1',
+          action: 'USER_VERIFICATION_REVOKED',
+          entityId: 'landlord-2',
+        }),
+      );
+      expect(mockCreateNotification).toHaveBeenCalledWith(
+        'landlord-2',
+        'ACCOUNT_VERIFICATION_REVOKED',
+        'Identity verification revoked',
+        expect.stringContaining('Blurry MyKad copy'),
+        '/dashboard/kyc',
       );
     });
   });

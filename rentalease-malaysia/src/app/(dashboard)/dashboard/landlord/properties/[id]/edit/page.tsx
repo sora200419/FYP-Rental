@@ -3,10 +3,12 @@ import Link from 'next/link';
 import { getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import PropertyForm from '@/components/ui/PropertyForm';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function EditPropertyPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
   const property = await prisma.property.findFirst({
@@ -36,7 +38,7 @@ export default async function EditPropertyPage({ params }: { params: Promise<{ i
     <div className="max-w-2xl">
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href="/dashboard/landlord/properties" className="hover:text-[#C49A3C] transition-colors">
-          Properties
+          {t('prop_title', lang)}
         </Link>
         <span>/</span>
         <Link
@@ -46,22 +48,22 @@ export default async function EditPropertyPage({ params }: { params: Promise<{ i
           {property.address}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Edit</span>
+        <span className="text-white/70 font-medium">{t('prop_edit_breadcrumb', lang)}</span>
       </div>
 
       <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-8">
-        <h1 className="text-xl font-bold text-white mb-1">Edit Property</h1>
+        <h1 className="text-xl font-bold text-white mb-1">{t('prop_edit_title', lang)}</h1>
         <p className="text-white/40 text-sm mb-5">
           {property.rejectedReason
-            ? 'Saving will send the listing back to an admin for review.'
+            ? t('prop_edit_desc_rejected', lang)
             : property.isVerified
-              ? 'Changing the address, city, state or postcode sends the listing back for admin review. Type and description changes keep it verified.'
-              : 'This listing is waiting for admin review.'}
+              ? t('prop_edit_desc_verified', lang)
+              : t('prop_edit_desc_pending', lang)}
         </p>
 
         {property.rejectedReason && (
           <div className="mb-6 rounded-lg border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] px-4 py-3 text-sm text-[#f87171]">
-            <p className="font-semibold">Admin feedback</p>
+            <p className="font-semibold">{t('prop_admin_feedback', lang)}</p>
             <p className="mt-1 text-xs">{property.rejectedReason}</p>
           </div>
         )}

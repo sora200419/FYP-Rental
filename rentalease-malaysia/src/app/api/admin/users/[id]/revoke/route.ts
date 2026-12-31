@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import { logAudit, getIp } from '@/lib/audit';
 import { requireActiveSession } from '@/lib/authz';
+import { parseJson } from '@/lib/apiHelpers';
 
 const bodySchema = z.object({
   reason: z
@@ -22,13 +23,8 @@ export async function PATCH(
   const { session } = auth;
 
   const { id } = await params;
-  const parsed = bodySchema.safeParse(await request.json().catch(() => ({})));
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? 'Invalid request body' },
-      { status: 400 },
-    );
-  }
+  const parsed = await parseJson(request, bodySchema, 'Invalid request body');
+  if (!parsed.ok) return parsed.response;
   const { reason } = parsed.data;
 
   const user = await prisma.user.findUnique({

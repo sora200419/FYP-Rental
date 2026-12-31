@@ -65,17 +65,23 @@ export function getPropertyCoverAlt(address: string, caption?: string | null) {
   return caption ? `${caption} for ${address}` : `Property photo for ${address}`;
 }
 
-export function getOccupancySummary({
-  totalRooms,
-  occupiedRooms,
-}: {
-  totalRooms: number;
-  occupiedRooms: number;
-}): { label: string; tone: Tone } {
-  if (totalRooms === 0) return { label: 'No rooms', tone: 'muted' };
-  if (occupiedRooms === totalRooms) return { label: 'Fully occupied', tone: 'success' };
-  if (occupiedRooms === 0) return { label: 'Vacant', tone: 'default' };
-  return { label: `${occupiedRooms}/${totalRooms} occupied`, tone: 'warning' };
+export function getOccupancySummary(
+  {
+    totalRooms,
+    occupiedRooms,
+  }: {
+    totalRooms: number;
+    occupiedRooms: number;
+  },
+  lang: Language = 'en',
+): { label: string; tone: Tone } {
+  if (totalRooms === 0) return { label: t('occ_no_rooms', lang), tone: 'muted' };
+  if (occupiedRooms === totalRooms) return { label: t('occ_fully_occupied', lang), tone: 'success' };
+  if (occupiedRooms === 0) return { label: t('occ_vacant', lang), tone: 'default' };
+  return {
+    label: t('occ_partial', lang, { occupied: occupiedRooms, total: totalRooms }),
+    tone: 'warning',
+  };
 }
 
 type AttentionInput =

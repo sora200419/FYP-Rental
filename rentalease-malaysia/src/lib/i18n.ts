@@ -27,6 +27,7 @@ import { wizardEn, wizardMs } from './i18n/wizard';
 import { conditionsEn, conditionsMs } from './i18n/conditions';
 import { depositEn, depositMs } from './i18n/deposit';
 import { adminEn, adminMs } from './i18n/admin';
+import { portalEn, portalMs } from './i18n/portal';
 
 export type Language = 'en' | 'ms';
 
@@ -515,6 +516,7 @@ export const messagesEn = {
   ...conditionsEn,
   ...depositEn,
   ...adminEn,
+  ...portalEn,
 } satisfies Record<string, string>;
 
 export type MessageKey = keyof typeof messagesEn;
@@ -1007,6 +1009,7 @@ export const messagesMs: Record<MessageKey, string> = {
   ...conditionsMs,
   ...depositMs,
   ...adminMs,
+  ...portalMs,
 };
 
 /** Narrows a stored language preference (a plain string) to a Language. */
