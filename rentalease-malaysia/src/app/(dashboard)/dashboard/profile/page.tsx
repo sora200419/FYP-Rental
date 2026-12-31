@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import ProfileForm from '@/components/ui/ProfileForm';
@@ -8,10 +7,11 @@ import LandlordPaymentDetailsForm from '@/components/ui/LandlordPaymentDetailsFo
 import ChangePasswordForm from '@/components/ui/ChangePasswordForm';
 import EmailVerificationBanner from '@/components/ui/EmailVerificationBanner';
 import { duitNowQrFileHref } from '@/lib/privateFiles';
-import { localeFor, t, tc, toLanguage } from '@/lib/i18n';
+import { t, tc, toLanguage } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 
 export default async function ProfilePage() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session) redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -55,12 +55,7 @@ export default async function ProfilePage() {
           },
         });
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString(localeFor(lang), {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
+  const formatDate = (date: Date) => formatDateMY(date, lang);
 
   const isVerified = user.isVerified;
   const emailVerified = Boolean(user.emailVerifiedAt);

@@ -1,6 +1,5 @@
 import Image from 'next/image';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import VerifyPropertyButton from '@/components/ui/VerifyPropertyButton';
@@ -11,17 +10,17 @@ import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { maskIcNumber } from '@/lib/icRedaction';
-import { localeFor, t, toLanguage } from '@/lib/i18n';
+import { t, toLanguage } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 
 export default async function AdminPropertiesPage({
   searchParams,
 }: {
   searchParams: Promise<{ tab?: string; page?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'ADMIN') redirect('/login');
   const lang = toLanguage(session.user.language);
-  const locale = localeFor(lang);
 
   const { tab, page: rawPage } = await searchParams;
   const activeTab = tab === 'verified' ? 'verified' : 'pending';
@@ -94,7 +93,7 @@ export default async function AdminPropertiesPage({
               property.rooms.length === 1
                 ? t('adm_prop_rooms_one', lang, { count: property.rooms.length })
                 : t('adm_prop_rooms_other', lang, { count: property.rooms.length });
-            const listedDate = new Date(property.createdAt).toLocaleDateString(locale, {
+            const listedDate = formatDateMY(property.createdAt, lang, {
               day: 'numeric',
               month: 'short',
               year: 'numeric',

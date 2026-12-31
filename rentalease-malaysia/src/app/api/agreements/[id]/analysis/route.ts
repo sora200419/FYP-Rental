@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveSession } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import {
   analyzeAgreementContent,
@@ -14,13 +13,9 @@ export async function POST(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) {
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  }
-  if (session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id: agreementId } = await params;
 
@@ -86,7 +81,20 @@ export async function POST(
       );
     }
 
-    await prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Agreement" WHERE id = ${agreementId} FOR UPDATE`;
+      const fresh = await tx.agreement.findUnique({
+        where: { id: agreementId },
+        select: { status: true },
+      });
+      if (
+        !fresh ||
+        fresh.status === 'SIGNED' ||
+        fresh.status === 'PENDING_SIGNATURE_PROOF'
+      ) {
+        return false;
+      }
+
       await tx.agreement.update({
         where: { id: agreementId },
         data: {
@@ -109,7 +117,15 @@ export async function POST(
           },
         });
       }
+      return true;
     });
+
+    if (!saved) {
+      return NextResponse.json(
+        { error: 'Agreement was signed while analysis was running and can no longer be modified.' },
+        { status: 409 },
+      );
+    }
 
     return NextResponse.json(
       { message: 'AI analysis refreshed successfully.' },

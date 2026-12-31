@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveSession } from '@/lib/authz';
+import { parseJson } from '@/lib/apiHelpers';
 import { prisma } from '@/lib/prisma';
 import { getIp } from '@/lib/audit';
 import { z } from 'zod';
@@ -22,35 +22,24 @@ const roomSchema = z.object({
   notes: z.string().nullable().optional(),
 });
 
-// BUG-14: PATCH handler to update room details
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
 
   const { id } = await params;
-
   const room = await prisma.room.findFirst({
-    where: { id, property: { landlordId: session.user.id } },
+    where: { id, property: { landlordId: auth.session.user.id } },
     select: { id: true },
   });
-
   if (!room) return NextResponse.json({ error: 'Room not found' }, { status: 404 });
 
-  let body: unknown;
-  try { body = await request.json(); } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
+  const parsed = await parseJson(request, roomSchema, 'Invalid JSON');
+  if (!parsed.ok) return parsed.response;
 
-  const parsed = roomSchema.safeParse(body);
-  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0].message }, { status: 400 });
-
-  const updated = await prisma.room.update({
-    where: { id },
-    data: parsed.data,
-  });
-
+  const updated = await prisma.room.update({ where: { id }, data: parsed.data });
   return NextResponse.json({ room: updated });
 }
 
@@ -58,48 +47,59 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
+  const ip = getIp(req);
 
-  const room = await prisma.room.findFirst({
-    where: { id, property: { landlordId: session.user.id } },
-    include: { tenancies: { select: { status: true } } },
-  });
+  const outcome = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Room" WHERE id = ${id} FOR UPDATE
+    `;
+    if (locked.length === 0) return { kind: 'not_found' as const };
 
-  if (!room) return NextResponse.json({ error: 'Room not found' }, { status: 404 });
+    const room = await tx.room.findFirst({
+      where: { id, property: { landlordId: session.user.id } },
+      include: { tenancies: { select: { status: true } } },
+    });
+    if (!room) return { kind: 'not_found' as const };
 
-  // Tenancies keep their room (onDelete: Restrict): a room that has ever had a
-  // tenancy is part of that tenancy's record and cannot be deleted.
-  const hasOpenTenancy = room.tenancies.some((t) =>
-    ['INVITED', 'PENDING', 'ACTIVE'].includes(t.status),
-  );
-  if (room.tenancies.length > 0) {
-    return NextResponse.json(
-      {
-        error: hasOpenTenancy
-          ? 'Cannot delete a room with an active or pending tenancy.'
-          : 'This room has past tenancies on record, so it cannot be deleted.',
-      },
-      { status: 409 },
-    );
-  }
+    if (room.tenancies.length > 0) {
+      const hasOpen = room.tenancies.some((t) =>
+        ['INVITED', 'PENDING', 'ACTIVE'].includes(t.status),
+      );
+      return { kind: 'has_tenancies' as const, hasOpen };
+    }
 
-  await prisma.$transaction([
-    prisma.auditLog.create({
+    await tx.auditLog.create({
       data: {
         actorId: session.user.id,
         action: 'ROOM_DELETED',
         entityName: 'Room',
         entityId: id,
         previousData: JSON.parse(JSON.stringify(room)),
-        ipAddress: getIp(req),
+        ipAddress: ip,
       },
-    }),
-    prisma.room.delete({ where: { id } }),
-  ]);
+    });
+    await tx.room.delete({ where: { id } });
+    return { kind: 'deleted' as const };
+  });
+
+  if (outcome.kind === 'not_found') {
+    return NextResponse.json({ error: 'Room not found' }, { status: 404 });
+  }
+  if (outcome.kind === 'has_tenancies') {
+    return NextResponse.json(
+      {
+        error: outcome.hasOpen
+          ? 'Cannot delete a room with an active or pending tenancy.'
+          : 'This room has past tenancies on record, so it cannot be deleted.',
+      },
+      { status: 409 },
+    );
+  }
 
   return NextResponse.json({ message: 'Room deleted' });
 }

@@ -78,6 +78,7 @@ model User {
 
   @@index([role, deletedAt])
   @@index([deletedAt, isSuspended, createdAt])
+  @@index([deletedById])
 }
 
 enum Role {
@@ -191,6 +192,7 @@ model PropertyPhoto {
   uploadedBy   User   @relation("UploadedPropertyPhotos", fields: [uploadedById], references: [id])
 
   @@index([propertyId, order, createdAt])
+  @@index([uploadedById])
 }
 
 // ─── TENANCY ─────────────────────────────────────────────────────────────────
@@ -261,6 +263,7 @@ model Tenancy {
   @@index([authorizedSignatoryUserId])
   @@index([roomId, status])
   @@index([depositStatus, status])
+  @@index([renewalOfTenancyId])
 }
 
 // ─── CO-TENANT ────────────────────────────────────────────────────────────────
@@ -401,6 +404,8 @@ model AgreementSignatureProof {
 
   @@index([agreementId, createdAt])
   @@index([agreementId, status])
+  @@index([uploadedById])
+  @@index([reviewedById])
 }
 
 enum AgreementSignatureProofStatus {
@@ -434,6 +439,7 @@ model RentPayment {
   @@index([status])
   @@index([status, dueDate])
   @@index([status, paidDate])
+  @@index([tenancyId, status, dueDate])
 }
 
 enum PaymentStatus {
@@ -496,6 +502,8 @@ model ConditionReport {
 
   @@index([tenancyId, status])
   @@index([createdById])
+  @@index([acknowledgedById])
+  @@index([reviewedById])
 }
 
 enum ReportType {
@@ -547,6 +555,7 @@ model ConditionPhoto {
   uploadedBy   User   @relation("UploadedConditionPhotos", fields: [uploadedById], references: [id])
 
   @@index([reportId, createdAt])
+  @@index([uploadedById])
 }
 
 // ─── EVIDENCE CHECKLIST ──────────────────────────────────────────────────────
@@ -589,6 +598,7 @@ model Message {
   // Hot paths: thread reads (by tenancy ordered by time) and unread counts (by receiver+read flag).
   @@index([tenancyId, createdAt])
   @@index([receiverId, read])
+  @@index([senderId])
 }
 
 // ─── NOTIFICATION ────────────────────────────────────────────────────────────
@@ -608,6 +618,7 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([userId, createdAt])
+  @@index([userId, type, link])
 }
 
 enum NotificationType {
@@ -895,8 +906,8 @@ enum ChangeRequestStatus {
 // of the deleted record so data can be reviewed or recovered by admins.
 model AuditLog {
   id           String   @id @default(cuid())
-  actorId      String
-  actor        User     @relation("AuditLogActor", fields: [actorId], references: [id])
+  actorId      String?
+  actor        User?    @relation("AuditLogActor", fields: [actorId], references: [id], onDelete: SetNull)
   action       String // e.g. "USER_DELETED", "PROPERTY_DELETED", "ROOM_DELETED"
   entityName   String // Prisma model name: "User", "Property", "Room", etc.
   entityId     String // The deleted record's ID
@@ -936,6 +947,7 @@ model KycSubmission {
   updatedAt    DateTime  @updatedAt
 
   @@index([status, submittedAt])
+  @@index([reviewedById])
 }
 
 enum KycStatus {
@@ -1036,6 +1048,7 @@ model MaintenancePhoto {
   createdAt    DateTime          @default(now())
 
   @@index([ticketId, createdAt])
+  @@index([uploadedById])
 }
 
 model MaintenanceComment {
@@ -1048,6 +1061,7 @@ model MaintenanceComment {
   createdAt DateTime          @default(now())
 
   @@index([ticketId, createdAt])
+  @@index([authorId])
 }
 
 enum MaintenanceCategory {

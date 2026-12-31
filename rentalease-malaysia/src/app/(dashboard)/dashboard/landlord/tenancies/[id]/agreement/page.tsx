@@ -1,6 +1,5 @@
 // src/app/(dashboard)/dashboard/landlord/tenancies/[id]/agreement/page.tsx
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
@@ -17,7 +16,7 @@ export default async function AgreementPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
   const lang = toLanguage(session.user.language);
 

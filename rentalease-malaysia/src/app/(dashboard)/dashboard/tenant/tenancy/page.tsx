@@ -1,16 +1,16 @@
 // All of the tenant's tenancies. With exactly one, goes straight to it; with
 // several (e.g. a renewal offer next to the live tenancy) lists them.
-import { getServerSession } from 'next-auth';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
 import {
   resolveTenantTenancyAccess,
   tenantReadableTenancyWhere,
 } from '@/lib/corporate-tenancy-access';
-import { localeFor, statusLabel, t, toLanguage } from '@/lib/i18n';
+import { statusLabel, t, toLanguage } from '@/lib/i18n';
+import { formatCalendarDateUTC } from '@/lib/format';
 
 const STATUS_ORDER = ['ACTIVE', 'PENDING', 'INVITED', 'EXPIRED', 'TERMINATED'] as const;
 
@@ -23,7 +23,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default async function TenantTenanciesPage() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'TENANT') redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -56,11 +56,10 @@ export default async function TenantTenanciesPage() {
   );
 
   const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString(localeFor(lang), {
+    formatCalendarDateUTC(date, lang, {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
-      timeZone: 'Asia/Kuala_Lumpur',
     });
 
   return (

@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import type { TenancyStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -7,6 +6,7 @@ import Link from 'next/link';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
 import { toLanguage } from '@/lib/i18n';
+import { formatCalendarDateUTC } from '@/lib/format';
 
 const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
 
@@ -40,7 +40,7 @@ export default async function LandlordTenanciesPage({
 }: {
   searchParams: Promise<{ page?: string; status?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
 
   const params = await searchParams;
@@ -148,10 +148,10 @@ export default async function LandlordTenanciesPage({
       ) : (
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] divide-y divide-[rgba(255,255,255,0.05)]">
           {tenancies.map((tenancy) => {
-            const start = new Date(tenancy.startDate).toLocaleDateString('en-MY', {
+            const start = formatCalendarDateUTC(tenancy.startDate, 'en', {
               day: 'numeric', month: 'short', year: 'numeric',
             });
-            const end = new Date(tenancy.endDate).toLocaleDateString('en-MY', {
+            const end = formatCalendarDateUTC(tenancy.endDate, 'en', {
               day: 'numeric', month: 'short', year: 'numeric',
             });
 

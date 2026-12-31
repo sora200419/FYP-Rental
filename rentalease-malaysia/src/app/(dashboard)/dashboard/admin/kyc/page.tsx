@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { kycImageHref } from '@/lib/privateFiles';
@@ -9,17 +8,17 @@ import AdminKycActions from './AdminKycActions';
 import { formatMalaysianIcInput } from '@/lib/icRedaction';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
-import { localeFor, t, toLanguage } from '@/lib/i18n';
+import { t, toLanguage } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 
 export default async function AdminKycPage({
   searchParams,
 }: {
   searchParams: Promise<{ page?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
   const lang = toLanguage(session.user.language);
-  const locale = localeFor(lang);
 
   const params = await searchParams;
   const requestedPage = parsePageParam(params.page);
@@ -73,7 +72,7 @@ export default async function AdminKycPage({
                 <p className="mt-0.5 text-xs text-white/40">
                   {sub.user.role} ·{' '}
                   {t('adm_kyc_submitted', lang, {
-                    date: new Date(sub.submittedAt).toLocaleDateString(locale, {
+                    date: formatDateMY(sub.submittedAt, lang, {
                       day: 'numeric',
                       month: 'short',
                       year: 'numeric',

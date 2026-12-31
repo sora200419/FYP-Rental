@@ -19,11 +19,13 @@ export function getTenancyStep(
   agreementStatus?: string | null,
   depositStatus?: string | null,
   depositAmount?: number | string | { toString(): string } | null,
+  options?: { hasMoveInReport?: boolean },
 ): number {
   if (status === 'INVITED') return 0;
   if (!agreementStatus || agreementStatus !== 'SIGNED') return 1;
   if (!isDepositSatisfied({ depositStatus, depositAmount })) return 2;
   if (status !== 'ACTIVE') return 3;
+  if (options?.hasMoveInReport === false) return 3;
   return 4;
 }
 

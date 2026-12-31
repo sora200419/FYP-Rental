@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
@@ -9,7 +8,7 @@ import { getAdminVerificationHref } from '@/lib/kyc-workflow';
 import { t, toLanguage } from '@/lib/i18n';
 
 export default async function AdminDashboard() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'ADMIN') redirect('/login');
   const lang = toLanguage(session.user.language);
 

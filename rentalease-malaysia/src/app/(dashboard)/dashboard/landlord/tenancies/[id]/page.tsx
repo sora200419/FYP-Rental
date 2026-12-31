@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
@@ -13,7 +12,7 @@ import LandlordAgreementSignatureProofReview from '@/components/ui/LandlordAgree
 import CorporateOccupantRosterManager from '@/components/ui/CorporateOccupantRosterManager';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
-import { getPropertyCover, getTenancyStepLabels, getTenancyStep } from '@/lib/uiRedesign';
+import { getPropertyCover, getTenancyStep } from '@/lib/uiRedesign';
 import { getDepositSettlementEntry } from '@/lib/depositSettlementWorkflow';
 import {
   getRentPaymentStatusForTenancyLifecycle,
@@ -23,38 +22,23 @@ import { canReviewConditionReport } from '@/lib/conditionReportWorkflow';
 import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
 import { depositProofFileHref, isPdfAssetUrl, stampCertificateFileHref } from '@/lib/privateFiles';
 import CancelTenancyButton from '@/components/ui/CancelTenancyButton';
-import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import TenancyBlockchainPanel from '@/components/ui/TenancyBlockchainPanel';
 import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
 import { calculateDurationMonths } from '@/lib/stampDuty';
-import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
+import { buildTenancyAnchorItems } from '@/lib/anchorItems';
+import { formatRM } from '@/lib/money';
+import {
+  AGREEMENT_STATUS_PILL,
+  PAYMENT_STATUS_PILL,
+  PILL_BASE,
+  TENANCY_STATUS_PILL,
+  formatCalendarDateUTC,
+  formatDateMY,
+} from '@/lib/format';
+import { TenancyStepTimeline } from '@/components/ui/tenancy/TenancyStepTimeline';
+import { CorporateLeasePartyCard } from '@/components/ui/tenancy/CorporateLeasePartyCard';
+import { TenancyQuickLinksAside } from '@/components/ui/tenancy/TenancyQuickLinksAside';
 import { t, toLanguage } from '@/lib/i18n';
-
-const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
-
-const STATUS_PILL: Record<string, string> = {
-  INVITED:    `${PILL_BASE} bg-[rgba(251,191,36,0.08)] text-[#E8B84B] ring-1 ring-[rgba(251,191,36,0.25)] ring-inset`,
-  PENDING:    `${PILL_BASE} bg-[rgba(196,154,60,0.06)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset`,
-  ACTIVE:     `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
-  EXPIRED:    `${PILL_BASE} bg-white/5 text-white/50 ring-1 ring-white/10 ring-inset`,
-  TERMINATED: `${PILL_BASE} bg-[rgba(248,113,113,0.08)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.25)] ring-inset`,
-};
-
-const AGREEMENT_PILL: Record<string, string> = {
-  DRAFT:           `${PILL_BASE} bg-white/5 text-white/50 ring-1 ring-white/10 ring-inset`,
-  FINALIZED:       `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
-  PENDING_SIGNATURE_PROOF: `${PILL_BASE} bg-[rgba(196,154,60,0.06)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset`,
-  SIGNED:          `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
-  NEGOTIATING:     `${PILL_BASE} bg-[rgba(251,191,36,0.1)] text-[#E8B84B] ring-1 ring-[rgba(251,191,36,0.3)] ring-inset`,
-};
-
-const PAYMENT_PILL = {
-  PAID:         `${PILL_BASE} bg-[rgba(74,222,128,0.08)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.25)] ring-inset`,
-  UNDER_REVIEW: `${PILL_BASE} bg-[rgba(196,154,60,0.06)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.2)] ring-inset`,
-  PENDING:      `${PILL_BASE} bg-white/5 text-white/50 ring-1 ring-white/10 ring-inset`,
-  WAIVED:       `${PILL_BASE} bg-white/5 text-white/40 ring-1 ring-white/10 ring-inset`,
-  OVERDUE:      `${PILL_BASE} bg-[rgba(248,113,113,0.08)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.25)] ring-inset`,
-};
-
 
 const STATUS_HEADLINE: Record<string, { headline: string; description: string }> = {
   INVITED:    { headline: 'Invitation sent', description: 'Waiting for tenant to accept the invitation.' },
@@ -69,7 +53,7 @@ export default async function TenancyDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -171,11 +155,7 @@ export default async function TenancyDetailPage({
 
   if (!tenancy) redirect(await getDeletedTenancyRedirectUrl(id, session.user.id));
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' });
-
-  const formatRM = (amount: unknown) =>
-    `RM ${Number(amount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
+  const formatDate = (date: Date) => formatCalendarDateUTC(date, lang);
 
   let redFlagCount = 0;
   if (tenancy.agreement?.redFlags) {
@@ -194,6 +174,7 @@ export default async function TenancyDetailPage({
     (r) => !(r.status === 'DRAFT' && r.createdById !== session.user.id),
   );
   const totalReports = visibleConditionReports.length;
+  const hasMoveInReport = visibleConditionReports.some((r) => r.type === 'MOVE_IN');
   const pendingAckReports = visibleConditionReports.filter((r) =>
     canReviewConditionReport({
       status: r.status,
@@ -245,6 +226,7 @@ export default async function TenancyDetailPage({
     tenancy.agreement?.status,
     tenancy.depositStatus,
     tenancy.depositAmount,
+    { hasMoveInReport },
   );
   const statusInfo = STATUS_HEADLINE[tenancy.status] ?? { headline: tenancy.status, description: '' };
 
@@ -269,23 +251,7 @@ export default async function TenancyDetailPage({
         description={`Room ${tenancy.room.label} · ${isCorporate && tenancy.companyName ? tenancy.companyName : tenancy.tenant.name}`}
       />
 
-      {/* 5-step progress timeline */}
-      <div className="mb-6 grid gap-2 sm:grid-cols-5">
-        {getTenancyStepLabels(lang).map((step, index) => (
-          <div
-            key={step}
-            className={`rounded-lg border px-3 py-2 text-center text-xs font-semibold ${
-              index < activeStep
-                ? 'border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] text-[#C49A3C]'
-                : index === activeStep
-                ? 'border-[rgba(196,154,60,0.5)] bg-[rgba(196,154,60,0.1)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.3)] ring-inset'
-                : 'border-[rgba(196,154,60,0.15)] bg-white/[0.03] text-white/40'
-            }`}
-          >
-            {step}
-          </div>
-        ))}
-      </div>
+      <TenancyStepTimeline activeStep={activeStep} lang={lang} />
 
       {/* Two-column guided layout */}
       <div className="mb-6 grid gap-5 xl:grid-cols-[1.4fr_0.8fr]">
@@ -302,7 +268,7 @@ export default async function TenancyDetailPage({
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/40">Current status</p>
             <div className="mt-2 flex items-center gap-2">
               <h2 className="text-xl font-bold text-white">{statusInfo.headline}</h2>
-              <span className={STATUS_PILL[tenancy.status] ?? `${PILL_BASE} bg-white/5 text-white/50`}>
+              <span className={TENANCY_STATUS_PILL[tenancy.status] ?? `${PILL_BASE} bg-white/5 text-white/50`}>
                 {tenancy.status.charAt(0) + tenancy.status.slice(1).toLowerCase()}
               </span>
             </div>
@@ -340,59 +306,18 @@ export default async function TenancyDetailPage({
           </div>
         </section>
 
-        {/* Right: next actions aside */}
-        <aside className="rounded-2xl border border-[rgba(196,154,60,0.1)] bg-[rgba(196,154,60,0.06)] p-5">
-          <h2 className="text-sm font-semibold text-[#C49A3C]">Next actions</h2>
-          <div className="mt-4 space-y-3">
-            {tenancy.agreement && (
-              <Link
-                href={`/dashboard/landlord/tenancies/${tenancy.id}/agreement`}
-                className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
-              >
-                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                View Agreement
-              </Link>
-            )}
-            <Link
-              href="/dashboard/landlord/payments"
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
-              Payments
-            </Link>
-            <Link
-              href={`/dashboard/landlord/messages?tenancyId=${encodeURIComponent(tenancy.id)}`}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-              </svg>
-              Messages
-            </Link>
-            <Link
-              href={`/dashboard/landlord/tenancies/${tenancy.id}/conditions`}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-              </svg>
-              Condition Reports
-            </Link>
-            <Link
-              href={`/dashboard/landlord/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.06)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
-              </svg>
-              Maintenance
-            </Link>
-          </div>
-        </aside>
+        <TenancyQuickLinksAside
+          lang={lang}
+          links={[
+            ...(tenancy.agreement
+              ? [{ href: `/dashboard/landlord/tenancies/${tenancy.id}/agreement`, label: t('ten_link_agreement', lang), icon: 'agreement' as const }]
+              : []),
+            { href: '/dashboard/landlord/payments', label: t('ten_link_payments', lang), icon: 'payments' },
+            { href: `/dashboard/landlord/messages?tenancyId=${encodeURIComponent(tenancy.id)}`, label: t('ten_link_messages', lang), icon: 'messages' },
+            { href: `/dashboard/landlord/tenancies/${tenancy.id}/conditions`, label: t('ten_link_conditions', lang), icon: 'conditions' },
+            { href: `/dashboard/landlord/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`, label: t('ten_link_maintenance', lang), icon: 'maintenance' },
+          ]}
+        />
       </div>
 
       <div className="space-y-5">
@@ -518,39 +443,15 @@ export default async function TenancyDetailPage({
 
         {isCorporate ? (
           <>
-            <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5">
-              <h2 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-4">
-                Corporate Lease Party
-              </h2>
-              <div className="space-y-3 text-sm">
-                <div>
-                  <p className="text-white/40 text-xs">Company</p>
-                  <p className="font-medium text-white mt-0.5">
-                    {tenancy.companyName ?? 'Corporate tenant'}
-                  </p>
-                  {tenancy.companyRegistrationNo && (
-                    <p className="text-xs text-white/50 mt-0.5">
-                      Registration No. {tenancy.companyRegistrationNo}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-white/40 text-xs">Authorized Signatory</p>
-                  <p className="font-medium text-white mt-0.5">
-                    {tenancy.authorizedSignatoryName ?? tenancy.tenant.name}
-                  </p>
-                  <p className="text-xs text-white/50 mt-0.5">
-                    {tenancy.authorizedSignatoryRole ?? 'Role not specified'}
-                    {tenancy.authorizedSignatoryIC ? ` · ${tenancy.authorizedSignatoryIC}` : ''}
-                  </p>
-                  {tenancy.authorizedSignatoryUser?.email && (
-                    <p className="text-xs text-white/40 mt-0.5">
-                      {tenancy.authorizedSignatoryUser.email}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
+            <CorporateLeasePartyCard
+              companyName={tenancy.companyName}
+              companyRegistrationNo={tenancy.companyRegistrationNo}
+              signatoryName={tenancy.authorizedSignatoryName ?? tenancy.tenant.name}
+              signatoryRole={tenancy.authorizedSignatoryRole}
+              signatoryIc={tenancy.authorizedSignatoryIC}
+              signatoryEmail={tenancy.authorizedSignatoryUser?.email}
+              lang={lang}
+            />
             <CorporateOccupantRosterManager
               tenancyId={id}
               initialOccupants={tenancy.corporateOccupants}
@@ -668,7 +569,7 @@ export default async function TenancyDetailPage({
               <div>
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className={AGREEMENT_PILL[tenancy.agreement.status] ?? `${PILL_BASE} bg-white/5 text-white/50`}>
+                    <span className={AGREEMENT_STATUS_PILL[tenancy.agreement.status] ?? `${PILL_BASE} bg-white/5 text-white/50`}>
                       {tenancy.agreement.status.replace(/_/g, ' ')}
                     </span>
                     {redFlagCount > 0 && (
@@ -682,7 +583,7 @@ export default async function TenancyDetailPage({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-white/40">Updated {formatDate(tenancy.agreement.updatedAt)}</p>
+                  <p className="text-xs text-white/40">Updated {formatDateMY(tenancy.agreement.updatedAt, lang)}</p>
                 </div>
 
                 {tenancy.agreement.status === 'NEGOTIATING' && (
@@ -837,14 +738,14 @@ export default async function TenancyDetailPage({
                   (effectiveStatus === 'PENDING' || effectiveStatus === 'LATE') &&
                   isPaymentOverdueInMalaysia(payment.dueDate, 0, now);
                 const pillClass = effectiveStatus === 'PAID'
-                  ? PAYMENT_PILL.PAID
+                  ? PAYMENT_STATUS_PILL.PAID
                   : effectiveStatus === 'WAIVED'
-                  ? PAYMENT_PILL.WAIVED
+                  ? PAYMENT_STATUS_PILL.WAIVED
                   : overdue
-                  ? PAYMENT_PILL.OVERDUE
+                  ? PAYMENT_STATUS_PILL.OVERDUE
                   : effectiveStatus === 'UNDER_REVIEW'
-                  ? PAYMENT_PILL.UNDER_REVIEW
-                  : PAYMENT_PILL.PENDING;
+                  ? PAYMENT_STATUS_PILL.UNDER_REVIEW
+                  : PAYMENT_STATUS_PILL.PENDING;
 
                 return (
                   <div key={payment.id} className="flex items-center justify-between py-3">
@@ -875,49 +776,12 @@ export default async function TenancyDetailPage({
         )}
 
         {/* Stage 1: On-Chain Proofs & Dispute Evidence Bundle */}
-        {tenancy.status !== 'INVITED' && (() => {
-          const anchorItems: AnchorPanelItem[] = tenancy.blockchainAnchors.map((a) => ({
-            id: a.id,
-            referenceCode: formatAnchorReferenceCode(a.id),
-            recordType: a.recordType,
-            entityId: a.entityId,
-            label: a.label,
-            payloadHash: a.payloadHash,
-            txHash: a.txHash,
-            status: a.status,
-            blockNumber: a.blockNumber,
-            blockTimestamp: a.blockTimestamp?.toISOString() ?? null,
-            lastError: a.lastError,
-            createdAt: a.createdAt.toISOString(),
-            isLegacyFallback: false,
-          }));
-          if (
-            !anchorItems.some((a) => a.recordType === 'AGREEMENT_TEXT') &&
-            tenancy.agreement?.contentHash
-          ) {
-            anchorItems.unshift({
-              id: `legacy-${tenancy.agreement.id}`,
-              referenceCode: formatAnchorReferenceCode(tenancy.agreement.id),
-              recordType: 'AGREEMENT_TEXT',
-              entityId: tenancy.agreement.id,
-              label: defaultAnchorLabel('AGREEMENT_TEXT'),
-              payloadHash: tenancy.agreement.contentHash.toLowerCase(),
-              txHash: tenancy.agreement.txHash,
-              status: tenancy.agreement.txHash ? 'LEGACY' : 'PENDING',
-              blockNumber: null,
-              blockTimestamp: null,
-              lastError: null,
-              createdAt: (tenancy.agreement.signedAt ?? tenancy.agreement.createdAt).toISOString(),
-              isLegacyFallback: true,
-            });
-          }
-          return (
-            <TenancyBlockchainPanel
-              tenancyId={tenancy.id}
-              initialAnchors={anchorItems}
-            />
-          );
-        })()}
+        {tenancy.status !== 'INVITED' && (
+          <TenancyBlockchainPanel
+            tenancyId={tenancy.id}
+            initialAnchors={buildTenancyAnchorItems(tenancy.blockchainAnchors, tenancy.agreement)}
+          />
+        )}
 
         {tenancy.agreement?.signedAt && (
           <LhdnStampCertificateCard

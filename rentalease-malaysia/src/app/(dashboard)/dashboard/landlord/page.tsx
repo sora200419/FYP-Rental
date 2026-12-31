@@ -1,17 +1,17 @@
 // src/app/(dashboard)/dashboard/landlord/page.tsx
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
+import { getCachedLayoutUser, getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import { DashboardBanners } from '@/components/ui/DashboardBanners';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { AttentionHero, PageHeader, SectionCard, StatCard } from '@/components/ui/RedesignPrimitives';
 import { getDashboardAttention, getPropertyCover } from '@/lib/uiRedesign';
+import { formatRM } from '@/lib/money';
 import { statusLabel, t, toLanguage } from '@/lib/i18n';
 
 export default async function LandlordDashboard() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
 
   if (!session?.user) redirect('/login');
   if (session.user.role !== 'LANDLORD') redirect('/dashboard/tenant');
@@ -28,26 +28,29 @@ export default async function LandlordDashboard() {
     pendingRentVerifications,
     pendingDepositVerifications,
     unacknowledgedConditionReports,
-    activeRentPayments,
-    overduePayments,
+    activeRentAgg,
+    overdueAgg,
     landlord,
   ] = await Promise.all([
     prisma.property.findMany({
       where: { landlordId },
-      include: {
+      select: {
+        id: true,
+        address: true,
+        city: true,
+        state: true,
         photos: {
           select: { imageUrl: true, caption: true, order: true, createdAt: true },
           orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
           take: 1,
         },
         rooms: {
-          include: {
+          select: {
+            isAvailable: true,
             tenancies: {
-              where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } },
-              include: {
-                tenant: { select: { id: true, name: true, email: true } },
-                agreement: { select: { id: true, status: true } },
-              },
+              where: { status: 'ACTIVE' },
+              select: { status: true },
+              take: 1,
             },
           },
         },
@@ -60,10 +63,12 @@ export default async function LandlordDashboard() {
         room: { property: { landlordId } },
         status: { in: ['INVITED', 'PENDING', 'ACTIVE'] },
       },
-      include: {
+      select: {
+        id: true,
+        status: true,
         tenant: { select: { id: true, name: true, email: true } },
         room: {
-          include: {
+          select: {
             property: { select: { id: true, address: true, city: true } },
           },
         },
@@ -71,6 +76,7 @@ export default async function LandlordDashboard() {
         rentPayments: {
           where: { status: 'UNDER_REVIEW' },
           select: { id: true },
+          take: 1,
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -126,7 +132,7 @@ export default async function LandlordDashboard() {
       },
     }),
 
-    prisma.rentPayment.findMany({
+    prisma.rentPayment.aggregate({
       where: {
         status: 'PAID',
         tenancy: {
@@ -135,10 +141,10 @@ export default async function LandlordDashboard() {
         },
         paidDate: { gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
       },
-      select: { amount: true },
+      _sum: { amount: true },
     }),
 
-    prisma.rentPayment.findMany({
+    prisma.rentPayment.aggregate({
       where: {
         status: 'PENDING',
         dueDate: { lt: now },
@@ -147,13 +153,10 @@ export default async function LandlordDashboard() {
           room: { property: { landlordId } },
         },
       },
-      select: { amount: true },
+      _sum: { amount: true },
     }),
 
-    prisma.user.findUnique({
-      where: { id: landlordId },
-      select: { isVerified: true },
-    }),
+    getCachedLayoutUser(landlordId),
   ]);
 
   const isVerified = landlord?.isVerified ?? false;
@@ -164,8 +167,8 @@ export default async function LandlordDashboard() {
     0,
   );
   const pendingPaymentVerifications = pendingRentVerifications + pendingDepositVerifications;
-  const confirmedIncome30d = activeRentPayments.reduce((s, p) => s + Number(p.amount), 0);
-  const totalOverdue = overduePayments.reduce((s, p) => s + Number(p.amount), 0);
+  const confirmedIncome30d = Number(activeRentAgg._sum.amount ?? 0);
+  const totalOverdue = Number(overdueAgg._sum.amount ?? 0);
   const occupancyRate = totalRooms > 0 ? Math.round((activeRooms / totalRooms) * 100) : 0;
   const attention = getDashboardAttention({
     role: 'LANDLORD',
@@ -244,12 +247,12 @@ export default async function LandlordDashboard() {
       <div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard
           label={t('landlord_stat_income', lang)}
-          value={`RM ${confirmedIncome30d.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`}
+          value={formatRM(confirmedIncome30d)}
           tone="green"
         />
         <StatCard
           label={t('landlord_stat_overdue', lang)}
-          value={`RM ${totalOverdue.toLocaleString('en-MY', { minimumFractionDigits: 2 })}`}
+          value={formatRM(totalOverdue)}
           tone={totalOverdue > 0 ? 'red' : 'default'}
         />
         <StatCard label={t('landlord_stat_occupancy', lang)} value={`${occupancyRate}%`} detail={`${activeRooms} / ${totalRooms} rooms`} tone="blue" />

@@ -1,8 +1,7 @@
 import { randomUUID } from 'crypto';
-import { v2 as cloudinary } from 'cloudinary';
+import { v2 as cloudinary, type UploadApiResponse } from 'cloudinary';
 
-// Initialise once. The SDK reads these credentials from environment variables.
-// This file is server-only — never import it from any 'use client' component.
+// Initialise once. Server-only — never import from any 'use client' component.
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
@@ -10,80 +9,118 @@ cloudinary.config({
 });
 
 type UploadResult = { url: string; publicId: string };
+type AssetRef = string | { url?: string | null; publicId: string };
 
-function toDataUri(fileBuffer: Buffer, mimeType: string): string {
-  return `data:${mimeType};base64,${fileBuffer.toString('base64')}`;
-}
+const PRIVATE_TYPE = 'authenticated' as const;
+const SIGNED_LINK_TTL_SECONDS = 5 * 60;
 
-// Random public IDs: the uploader's original file name (which can contain a
-// person's name or IC number) never ends up in a URL.
+// Random public IDs prevent uploader filenames (which may carry names/ICs) from leaking into URLs.
 function newPublicId(): string {
   return `${Date.now()}-${randomUUID()}`;
 }
 
-// ─── Public assets ──────────────────────────────────────────────────────────
-// Property photos are meant to be seen. Condition photos are only linked from
-// pages that check ownership.
+/**
+ * Streams a raw binary Buffer straight to Cloudinary without allocating a
+ * +33% base64 data-URI string in serverless memory.
+ */
+function uploadBuffer(
+  fileBuffer: Buffer,
+  options: {
+    folder: string;
+    mimeType?: string;
+    isPrivate?: boolean;
+    transformation?: Record<string, unknown>[];
+    imageMetadata?: boolean;
+  },
+): Promise<UploadApiResponse> {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: options.folder,
+        public_id: newPublicId(),
+        resource_type: 'image',
+        ...(options.mimeType === 'application/pdf' ? { format: 'pdf' } : {}),
+        ...(options.isPrivate ? { type: PRIVATE_TYPE } : {}),
+        ...(options.transformation ? { transformation: options.transformation } : {}),
+        ...(options.imageMetadata ? { image_metadata: true } : {}),
+      },
+      (error, result) => {
+        if (error || !result) {
+          reject(error ?? new Error('Cloudinary upload returned no result'));
+          return;
+        }
+        resolve(result);
+      },
+    );
+    stream.end(fileBuffer);
+  });
+}
 
-// Rent payment or deposit proof: a photo of a receipt or a PDF statement.
-// Stored as authenticated `image` assets (Cloudinary handles PDFs as image).
-export async function uploadProofDocument(
+async function uploadSimple(
   fileBuffer: Buffer,
   mimeType: string,
-  folder: 'rentalease/payment-proofs' | 'rentalease/deposit-proofs',
+  folder: string,
+  opts?: { isPrivate?: boolean; transformation?: Record<string, unknown>[] },
 ): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
+  const result = await uploadBuffer(fileBuffer, {
     folder,
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
+    mimeType,
+    isPrivate: opts?.isPrivate ?? true,
+    transformation: opts?.transformation,
   });
   return { url: result.secure_url, publicId: result.public_id };
 }
 
-// Deletes a previously uploaded payment/deposit/refund proof from Cloudinary.
-// Accepts either `{ url, publicId }` (preferred) or a bare `publicId` string.
-export async function deletePaymentProof(
-  asset: string | { url?: string | null; publicId: string },
+async function destroyAsset(
+  asset: AssetRef,
+  options?: { tryRaw?: boolean; swallowErrors?: boolean },
 ): Promise<void> {
+  const swallow = options?.swallowErrors ?? true;
+  const runDestroy = async (
+    publicId: string,
+    resource_type: 'image' | 'raw',
+    type: 'authenticated' | 'upload',
+  ) => {
+    const promise = cloudinary.uploader.destroy(publicId, { resource_type, type });
+    return swallow ? promise.catch(() => null) : promise;
+  };
+
   if (typeof asset !== 'string' && asset.url) {
-    const resourceType = asset.url.includes('/raw/') ? 'raw' : 'image';
+    const resourceType =
+      options?.tryRaw && asset.url.includes('/raw/') ? 'raw' : 'image';
     const type = isPrivateAssetUrl(asset.url) ? PRIVATE_TYPE : 'upload';
-    await cloudinary.uploader
-      .destroy(asset.publicId, { resource_type: resourceType, type })
-      .catch(() => null);
+    await runDestroy(asset.publicId, resourceType, type);
     return;
   }
 
   const publicId = typeof asset === 'string' ? asset : asset.publicId;
-  const authImg = await cloudinary.uploader
-    .destroy(publicId, { resource_type: 'image', type: PRIVATE_TYPE })
-    .catch(() => null);
+  const authImg = await runDestroy(publicId, 'image', PRIVATE_TYPE);
   if (authImg?.result === 'ok') return;
 
-  const pubImg = await cloudinary.uploader
-    .destroy(publicId, { resource_type: 'image', type: 'upload' })
-    .catch(() => null);
-  if (pubImg?.result === 'ok') return;
+  const pubImg = await runDestroy(publicId, 'image', 'upload');
+  if (pubImg?.result === 'ok' || !options?.tryRaw) return;
 
-  await cloudinary.uploader
-    .destroy(publicId, { resource_type: 'raw', type: 'upload' })
-    .catch(() => null);
+  await runDestroy(publicId, 'raw', 'upload');
 }
 
-// Condition report photo. Stored as an authenticated private asset without
-// incoming transformation so original EXIF capture metadata (timestamp /
-// camera model) is preserved for evidence.
+// ─── Uploads ─────────────────────────────────────────────────────────────────
+
+export const uploadProofDocument = (
+  fileBuffer: Buffer,
+  mimeType: string,
+  folder: 'rentalease/payment-proofs' | 'rentalease/deposit-proofs',
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, folder);
+
 export async function uploadConditionPhoto(
   fileBuffer: Buffer,
   mimeType: string,
 ): Promise<UploadResult & { imageMetadata: Record<string, unknown> | null }> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
+  // No incoming transform so original EXIF capture metadata is preserved for evidence.
+  const result = await uploadBuffer(fileBuffer, {
     folder: 'rentalease/conditions',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-    image_metadata: true,
+    mimeType,
+    isPrivate: true,
+    imageMetadata: true,
   });
   const imageMetadata =
     result.image_metadata && typeof result.image_metadata === 'object'
@@ -92,167 +129,77 @@ export async function uploadConditionPhoto(
   return { url: result.secure_url, publicId: result.public_id, imageMetadata };
 }
 
-export async function deleteConditionPhoto(
-  asset: string | { url?: string | null; publicId: string },
-): Promise<void> {
-  if (typeof asset !== 'string' && asset.url) {
-    const type = isPrivateAssetUrl(asset.url) ? PRIVATE_TYPE : 'upload';
-    await cloudinary.uploader
-      .destroy(asset.publicId, { resource_type: 'image', type })
-      .catch(() => null);
-    return;
-  }
-
-  const publicId = typeof asset === 'string' ? asset : asset.publicId;
-  const authImg = await cloudinary.uploader
-    .destroy(publicId, { resource_type: 'image', type: PRIVATE_TYPE })
-    .catch(() => null);
-  if (authImg?.result === 'ok') return;
-
-  await cloudinary.uploader
-    .destroy(publicId, { resource_type: 'image', type: 'upload' })
-    .catch(() => null);
-}
-
-export async function uploadPropertyPhoto(
+export const uploadPropertyPhoto = (
   fileBuffer: Buffer,
   mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/properties',
-    public_id: newPublicId(),
-    resource_type: 'image',
+): Promise<UploadResult> =>
+  uploadSimple(fileBuffer, mimeType, 'rentalease/properties', {
+    isPrivate: false,
     transformation: [{ quality: 'auto', fetch_format: 'auto' }, { width: 2048, crop: 'limit' }],
   });
-  return { url: result.secure_url, publicId: result.public_id };
-}
+
+export const uploadRefundProof = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/refund-proofs');
+
+export const uploadKycImage = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> =>
+  uploadSimple(fileBuffer, mimeType, 'rentalease/kyc', {
+    transformation: [{ quality: 'auto' }, { width: 1920, crop: 'limit' }],
+  });
+
+export const uploadAgreementSignatureProof = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/agreement-signature-proofs');
+
+export const uploadDuitNowQr = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/duitnow-qr');
+
+export const uploadStampCertificate = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/stamp-certificates');
+
+export const uploadMaintenancePhoto = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/maintenance');
+
+export const uploadMessageAttachment = (
+  fileBuffer: Buffer,
+  mimeType: string,
+): Promise<UploadResult> => uploadSimple(fileBuffer, mimeType, 'rentalease/messages');
+
+// ─── Deletes ─────────────────────────────────────────────────────────────────
+
+export const deletePaymentProof = (asset: AssetRef): Promise<void> =>
+  destroyAsset(asset, { tryRaw: true });
+
+export const deleteConditionPhoto = (asset: AssetRef): Promise<void> =>
+  destroyAsset(asset, { tryRaw: false });
 
 export async function deletePropertyPhoto(publicId: string): Promise<void> {
   await cloudinary.uploader.destroy(publicId);
 }
 
-// Deposit refund transfer slip (image or PDF), uploaded by the landlord.
-export async function uploadRefundProof(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/refund-proofs',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
+export const deletePrivateAsset = (asset: {
+  url: string;
+  publicId: string;
+}): Promise<void> => destroyAsset(asset, { tryRaw: false, swallowErrors: false });
 
-// ─── Private assets ─────────────────────────────────────────────────────────
-// Identity documents (KYC IC front/back and selfie), signed agreement scans
-// (which carry IC numbers and signatures), and payment/deposit/refund slips
-// are uploaded as `authenticated` assets. Their stored URL cannot be opened
-// directly; the app streams them from /api/files/* after checking who is asking.
-//
-// Assets uploaded before this change are still public (`upload` type). They
-// keep working through the same endpoints until
-// scripts/make-private-assets.ts converts them.
-
-const PRIVATE_TYPE = 'authenticated' as const;
-const SIGNED_LINK_TTL_SECONDS = 5 * 60;
-
-export async function uploadKycImage(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/kyc',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-    transformation: [{ quality: 'auto' }, { width: 1920, crop: 'limit' }],
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
-
-// Signed hard copy of the agreement: a PDF scan or a phone photo. Cloudinary
-// stores PDFs and photos alike as `image` resources.
-export async function uploadAgreementSignatureProof(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/agreement-signature-proofs',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
-
-// Landlord DuitNow QR code image — stored as an authenticated private asset
-// (PDPA safe) and served only through /api/files/duitnow-qr/[landlordId].
-export async function uploadDuitNowQr(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/duitnow-qr',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
-
-// LHDN e-Duti Setem certificate (PDF or image) — stored as authenticated private asset
-// and served only through /api/files/stamp-certificates/[agreementId].
-export async function uploadStampCertificate(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/stamp-certificates',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
-
-// Maintenance & repair ticket photos — authenticated private assets served
-// via /api/files/maintenance-photos/[photoId].
-export async function uploadMaintenancePhoto(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/maintenance',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
-
-// Private tenancy message attachment (image or PDF) — authenticated private
-// asset served via /api/files/message-attachments/[messageId].
-export async function uploadMessageAttachment(
-  fileBuffer: Buffer,
-  mimeType: string,
-): Promise<UploadResult> {
-  const result = await cloudinary.uploader.upload(toDataUri(fileBuffer, mimeType), {
-    folder: 'rentalease/messages',
-    public_id: newPublicId(),
-    type: PRIVATE_TYPE,
-    resource_type: 'image',
-  });
-  return { url: result.secure_url, publicId: result.public_id };
-}
+// ─── Private Asset Access & Migration ────────────────────────────────────────
 
 /** True when a stored Cloudinary URL points at an authenticated (private) asset. */
 export function isPrivateAssetUrl(url: string): boolean {
   return url.includes(`/${PRIVATE_TYPE}/`);
 }
 
-// File extension from a stored delivery URL, e.g. ".../v123/folder/id.jpg" → "jpg".
 export function formatFromAssetUrl(url: string): string | null {
   const match = /\.([a-z0-9]+)(?:\?|$)/i.exec(url);
   return match ? match[1].toLowerCase() : null;
@@ -260,8 +207,8 @@ export function formatFromAssetUrl(url: string): string | null {
 
 /**
  * A link the browser can open for a stored private asset. For assets still
- * stored publicly (uploaded before the switch) the stored URL is returned.
- * Callers must check that the requester may see the file first.
+ * stored publicly (legacy) the stored URL is returned. Callers must verify
+ * authorization before calling.
  */
 export function getAssetAccessUrl(asset: {
   url: string;
@@ -282,15 +229,7 @@ export function getAssetAccessUrl(asset: {
   });
 }
 
-// Deletes a KYC image or signed agreement scan, whichever way it was stored.
-export async function deletePrivateAsset(asset: { url: string; publicId: string }): Promise<void> {
-  await cloudinary.uploader.destroy(asset.publicId, {
-    resource_type: 'image',
-    type: isPrivateAssetUrl(asset.url) ? PRIVATE_TYPE : 'upload',
-  });
-}
-
-/** Converts a public (legacy) asset to authenticated. Used by the one-off migration script. */
+/** Converts a public (legacy) asset to authenticated. Used by the migration script. */
 export async function makeAssetPrivate(
   publicId: string,
   resourceType: 'image' | 'raw' = 'image',

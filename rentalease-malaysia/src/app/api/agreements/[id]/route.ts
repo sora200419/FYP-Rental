@@ -1,57 +1,72 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { logAudit, getIp } from '@/lib/audit';
+import { requireActiveSession } from '@/lib/authz';
+import { getIp } from '@/lib/audit';
 
 export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
 
-  const agreement = await prisma.agreement.findUnique({
-    where: { id },
-    include: {
-      tenancy: {
-        include: {
-          room: {
-            include: {
-              property: { select: { landlordId: true } },
+  const outcome = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Agreement" WHERE id = ${id} FOR UPDATE
+    `;
+    if (locked.length === 0) return { kind: 'not_found' as const };
+
+    const agreement = await tx.agreement.findUnique({
+      where: { id },
+      include: {
+        tenancy: {
+          include: {
+            room: {
+              include: {
+                property: { select: { landlordId: true } },
+              },
             },
           },
         },
       },
-    },
+    });
+    if (!agreement) return { kind: 'not_found' as const };
+    if (agreement.tenancy.room.property.landlordId !== session.user.id) {
+      return { kind: 'forbidden' as const };
+    }
+    if (agreement.status !== 'DRAFT') {
+      return { kind: 'conflict' as const };
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: 'AGREEMENT_DELETED',
+        entityName: 'Agreement',
+        entityId: id,
+        previousData: JSON.parse(JSON.stringify(agreement)),
+        ipAddress: getIp(req),
+      },
+    });
+    await tx.agreement.delete({ where: { id } });
+    return { kind: 'deleted' as const };
   });
 
-  if (!agreement) return NextResponse.json({ error: 'Agreement not found' }, { status: 404 });
-
-  if (agreement.tenancy.room.property.landlordId !== session.user.id) {
+  if (outcome.kind === 'not_found') {
+    return NextResponse.json({ error: 'Agreement not found' }, { status: 404 });
+  }
+  if (outcome.kind === 'forbidden') {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
-
-  if (agreement.status !== 'DRAFT') {
+  if (outcome.kind === 'conflict') {
     return NextResponse.json(
       { error: 'Only DRAFT agreements can be deleted.' },
       { status: 409 },
     );
   }
-
-  await logAudit({
-    actorId: session.user.id,
-    action: 'AGREEMENT_DELETED',
-    entityName: 'Agreement',
-    entityId: id,
-    previousData: agreement as object,
-    ipAddress: getIp(req),
-  });
-
-  await prisma.agreement.delete({ where: { id } });
 
   return NextResponse.json({ message: 'Agreement deleted' });
 }

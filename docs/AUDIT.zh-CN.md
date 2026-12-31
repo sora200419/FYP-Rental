@@ -214,3 +214,17 @@
    - 它说 KYC 需要地址证明。
    - 它说 Gemini 负责 OCR。
    - 提交前需要更新。
+
+---
+
+## 第四轮更新（2026-12）— 极致打磨、性能跃升与安全加固
+
+第二部分中的以下问题现已**全部解决**：
+
+- **数据库索引与可空审计执行者。** 通过增量迁移 `20261231000000_extreme_polish_indexes_and_nullable_audit_actor` 新增 14 个外键及高频复合索引（覆盖 `User.deletedById`、`PropertyPhoto.uploadedById`、`Tenancy.renewalOfTenancyId`、`AgreementSignatureProof.{uploadedById,reviewedById}`、`ConditionReport.{acknowledgedById,reviewedById}`、`ConditionPhoto.uploadedById`、`Message.senderId`、`KycSubmission.reviewedById`、`MaintenancePhoto.uploadedById`、`MaintenanceComment.authorId`、`RentPayment(tenancyId,status,dueDate)`、`Notification(userId,type,link)`），并将 `AuditLog.actorId` 改为可空（`ON DELETE SET NULL`）。定时任务自动清理记录为 `actorId: null`（系统），`scripts/delete-users.ts` 已同步覆盖全部现行表模型。
+- **长期未启动 PENDING 租约自动清理与定时任务批量去重。** `GET /api/cron/expire-tenancies` 新增超过 60 天未缴押金/未签署的 `PENDING` 租约自动清理（`TENANCY_PENDING_EXPIRED`，返回 `expiredPending`），并将逐条 `notification.findFirst` N+1 查询全部替换为批量 `findMany` + `Set` 去重。
+- **全量 `requireActiveSession` 覆盖、行锁事务与 Serverless 邮件可靠性。** 将剩余 13 个直接使用 `getServerSession` 的 API 路由统一迁移至 `requireActiveSession`；房产/房间/照片/协议删除及条款分析/定稿均使用 `FOR UPDATE` 行锁事务；`PATCH /api/agreements/[id]/finalize` 禁止覆盖已 `ACTIVE` 租约（返回 `409`）；照片上传新增 `MAX_PROPERTY_PHOTOS` 上限与失败回滚清理；非阻塞邮件统一通过 `runAfterResponse`（基于 Next.js `after()`，兼容单测环境）执行。
+- **零信任 ETag 私有文件代理与 Cloudinary 二进制流式上传。** 全部 10 个 `/api/files/*` 路由统一复用 `serveAuthorizedPrivateFile`，在严格校验登录与归属权之后支持 `If-None-Match` 返回 `304 Not Modified`（跳过重复拉取 Cloudinary）。`src/lib/cloudinary.ts` 改为 `upload_stream` 流式直传（消除 +33% base64 内存膨胀并保留 PDF 的 `format: 'pdf'`），`src/lib/email.ts` 收敛为声明式模板引擎。
+- **请求级缓存、SQL 聚合与流式骨架屏。** 通过 `React.cache`（`getCachedSession`、`getCachedLayoutUser`）消除布局与页面之间的重复会话/用户查询；管理端与房东仪表盘改用 `aggregate(_sum)` 与 `groupBy`；新增 7 个复用 `Skeleton.tsx` 的 `loading.tsx` 流式加载骨架。
+- **整数分金额精度、显式时区格式化、组件复用与 PDPA 隔离。** 新增整数分金额工具 `src/lib/money.ts`、显式区分 MYT 与 UTC 日历日期的 `src/lib/format.ts`、统一凭证与租约详情共享组件（`src/components/ui/proof/*`、`src/components/ui/tenancy/*`）；通过 `getTenancyStep` 的 `hasMoveInReport` 参数打通活跃租约时间线第 3 步“状况检查”；并修复租客详情页中对方草稿状况报告与企业住户未签署协议/修订历史泄漏问题。
+

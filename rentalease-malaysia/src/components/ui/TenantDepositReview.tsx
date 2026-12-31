@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/components/providers/LanguageProvider';
-import { localeFor } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 import {
   getLifecycleCompletionState,
   type DeductionEvidencePhoto,
@@ -286,7 +286,7 @@ export default function TenantDepositReview({
             <p className="text-xs text-[#4ade80] font-semibold">{t('dep_ten_status_PAID')}</p>
             {refund.paidAt && (
               <p className="text-xs text-[#4ade80]">
-                {new Date(refund.paidAt).toLocaleDateString(localeFor(lang), { day: 'numeric', month: 'long', year: 'numeric' })}
+                {formatDateMY(refund.paidAt, lang)}
               </p>
             )}
           </div>

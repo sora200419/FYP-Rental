@@ -1,12 +1,11 @@
-import { getServerSession } from 'next-auth';
 import { notFound, redirect } from 'next/navigation';
 import Link from 'next/link';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import PropertyForm from '@/components/ui/PropertyForm';
 
 export default async function EditPropertyPage({ params }: { params: Promise<{ id: string }> }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
 
   const { id } = await params;

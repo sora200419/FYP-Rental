@@ -1,26 +1,23 @@
 import { NextResponse, NextRequest } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveSession } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import { enforceLimit, uploadRateLimit } from '@/lib/ratelimit';
 import { validateUpload } from '@/lib/uploadValidation';
 import { uploadPropertyPhoto, deletePropertyPhoto } from '@/lib/cloudinary';
-import { logAudit, getIp } from '@/lib/audit';
+import { getIp } from '@/lib/audit';
 
+const MAX_PROPERTY_PHOTOS = 30;
 
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
 
   const { id } = await params;
-
   const property = await prisma.property.findFirst({
-    where: { id, landlordId: session.user.id },
+    where: { id, landlordId: auth.session.user.id },
     include: {
       photos: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }] },
     },
@@ -37,20 +34,24 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
-
   const property = await prisma.property.findFirst({
     where: { id, landlordId: session.user.id },
-    select: { id: true },
+    select: { id: true, _count: { select: { photos: true } } },
   });
 
   if (!property) {
     return NextResponse.json({ error: 'Property not found' }, { status: 404 });
+  }
+  if (property._count.photos >= MAX_PROPERTY_PHOTOS) {
+    return NextResponse.json(
+      { error: `Maximum of ${MAX_PROPERTY_PHOTOS} photos per property.` },
+      { status: 422 },
+    );
   }
 
   const rate = await enforceLimit(
@@ -78,7 +79,8 @@ export async function POST(
   }
   const file = validation.file;
 
-  let url: string, publicId: string;
+  let url: string;
+  let publicId: string;
   try {
     ({ url, publicId } = await uploadPropertyPhoto(file.buffer, file.mimeType));
   } catch {
@@ -88,27 +90,45 @@ export async function POST(
     );
   }
 
-  const photo = await prisma.propertyPhoto.create({
-    data: {
-      imageUrl: url,
-      publicId,
-      caption: typeof caption === 'string' && caption.trim() ? caption.trim() : null,
-      propertyId: id,
-      uploadedById: session.user.id,
-    },
-  });
+  try {
+    const photo = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Property" WHERE id = ${id} FOR UPDATE`;
+      const currentCount = await tx.propertyPhoto.count({ where: { propertyId: id } });
+      if (currentCount >= MAX_PROPERTY_PHOTOS) return null;
+      return tx.propertyPhoto.create({
+        data: {
+          imageUrl: url,
+          publicId,
+          caption: typeof caption === 'string' && caption.trim() ? caption.trim() : null,
+          propertyId: id,
+          uploadedById: session.user.id,
+        },
+      });
+    });
 
-  return NextResponse.json({ photo }, { status: 201 });
+    if (!photo) {
+      await deletePropertyPhoto(publicId).catch(() => {});
+      return NextResponse.json(
+        { error: `Maximum of ${MAX_PROPERTY_PHOTOS} photos per property.` },
+        { status: 422 },
+      );
+    }
+
+    return NextResponse.json({ photo }, { status: 201 });
+  } catch (err) {
+    await deletePropertyPhoto(publicId).catch(() => {});
+    console.error('Property photo DB create failed:', err);
+    return NextResponse.json({ error: 'Upload failed. Please try again.' }, { status: 500 });
+  }
 }
 
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id || session.user.role !== 'LANDLORD') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
   const { searchParams } = new URL(request.url);
@@ -118,34 +138,37 @@ export async function DELETE(
     return NextResponse.json({ error: 'photoId is required' }, { status: 400 });
   }
 
-  const photo = await prisma.propertyPhoto.findFirst({
-    where: {
-      id: photoId,
-      propertyId: id,
-      property: { landlordId: session.user.id },
-    },
+  const deleted = await prisma.$transaction(async (tx) => {
+    const photo = await tx.propertyPhoto.findFirst({
+      where: {
+        id: photoId,
+        propertyId: id,
+        property: { landlordId: session.user.id },
+      },
+    });
+    if (!photo) return null;
+
+    await tx.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: 'PROPERTY_PHOTO_DELETED',
+        entityName: 'PropertyPhoto',
+        entityId: photoId,
+        previousData: JSON.parse(JSON.stringify(photo)),
+        ipAddress: getIp(request),
+      },
+    });
+    await tx.propertyPhoto.delete({ where: { id: photoId } });
+    return photo;
   });
 
-  if (!photo) {
+  if (!deleted) {
     return NextResponse.json({ error: 'Photo not found' }, { status: 404 });
   }
 
-  await logAudit({
-    actorId: session.user.id,
-    action: 'PROPERTY_PHOTO_DELETED',
-    entityName: 'PropertyPhoto',
-    entityId: photoId,
-    previousData: photo as object,
-    ipAddress: getIp(request),
+  await deletePropertyPhoto(deleted.publicId).catch((err) => {
+    console.error('Cloudinary delete failed for', deleted.publicId, err);
   });
-
-  try {
-    await deletePropertyPhoto(photo.publicId);
-  } catch {
-    console.error('Cloudinary delete failed for', photo.publicId);
-  }
-
-  await prisma.propertyPhoto.delete({ where: { id: photoId } });
 
   return NextResponse.json({ ok: true });
 }

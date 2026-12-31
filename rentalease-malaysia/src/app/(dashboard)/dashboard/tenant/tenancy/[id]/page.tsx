@@ -1,7 +1,6 @@
 // One tenancy, as seen by its tenant (or corporate signatory).
 // /dashboard/tenant/tenancy lists them all.
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import AgreementViewer from '@/components/ui/AgreementViewer';
@@ -16,7 +15,7 @@ import CorporateOccupantRosterManager from '@/components/ui/CorporateOccupantRos
 import Link from 'next/link';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
-import { getPropertyCover, getTenancyStepLabels, getTenancyStep } from '@/lib/uiRedesign';
+import { getPropertyCover, getTenancyStep } from '@/lib/uiRedesign';
 import { attachEvidencePhotosToDeductions } from '@/lib/depositSettlementWorkflow';
 import { getTenantConditionsHref } from '@/lib/conditionReports';
 import { getUnstartedTenancyCancellationBlocker } from '@/lib/tenancyLifecycle';
@@ -32,14 +31,18 @@ import {
   stampCertificateFileHref,
 } from '@/lib/privateFiles';
 import { tenantMessagesHref } from '@/lib/tenantLinks';
-import TenancyBlockchainPanel, { type AnchorPanelItem } from '@/components/ui/TenancyBlockchainPanel';
+import TenancyBlockchainPanel from '@/components/ui/TenancyBlockchainPanel';
 import LhdnStampCertificateCard from '@/components/ui/LhdnStampCertificateCard';
-import { defaultAnchorLabel, formatAnchorReferenceCode } from '@/lib/blockchainAnchors';
+import { buildTenancyAnchorItems } from '@/lib/anchorItems';
+import { formatCalendarDateUTC } from '@/lib/format';
+import { formatRM } from '@/lib/money';
+import { TenancyStepTimeline } from '@/components/ui/tenancy/TenancyStepTimeline';
+import { CorporateLeasePartyCard } from '@/components/ui/tenancy/CorporateLeasePartyCard';
+import { TenancyQuickLinksAside } from '@/components/ui/tenancy/TenancyQuickLinksAside';
 import {
   resolveTenantTenancyAccess,
   tenantReadableTenancyWhere,
 } from '@/lib/corporate-tenancy-access';
-import { maskMalaysianIc } from '@/lib/evidenceHash';
 import { t, toLanguage, type MessageKey } from '@/lib/i18n';
 
 
@@ -49,7 +52,7 @@ export default async function TenantTenancyPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'TENANT') redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -127,8 +130,14 @@ export default async function TenantTenancyPage({
         include: { deductions: { orderBy: { createdAt: 'asc' } } },
       },
       conditionReports: {
-        where: { type: 'MOVE_OUT' },
-        include: {
+        where: {
+          type: { in: ['MOVE_OUT', 'MOVE_IN'] },
+          OR: [{ status: { not: 'DRAFT' } }, { createdById: session.user.id }],
+        },
+        select: {
+          id: true,
+          type: true,
+          status: true,
           photos: {
             select: { id: true, room: true, imageUrl: true },
             orderBy: { createdAt: 'asc' },
@@ -138,15 +147,7 @@ export default async function TenantTenancyPage({
     },
   });
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString('en-MY', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-
-  const formatRM = (amount: unknown) =>
-    `RM ${Number(amount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
+  const formatDate = (date: Date) => formatCalendarDateUTC(date, lang);
 
   type RedFlag = {
     severity: 'HIGH' | 'MEDIUM' | 'LOW';
@@ -209,11 +210,13 @@ export default async function TenantTenancyPage({
   }));
 
   const cover = getPropertyCover(property.photos ?? []);
+  const hasMoveInReport = tenancy.conditionReports.some((r) => r.type === 'MOVE_IN');
   const activeStep = getTenancyStep(
     tenancy.status,
     tenancy.agreement?.status,
     tenancy.depositStatus,
     tenancy.depositAmount,
+    { hasMoveInReport },
   );
   const statusInfo = ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'].includes(tenancy.status)
     ? {
@@ -221,13 +224,15 @@ export default async function TenantTenancyPage({
         description: t(`tenancy_headline_desc_${tenancy.status}` as MessageKey, lang),
       }
     : { headline: tenancy.status, description: '' };
-  const deductionEvidencePhotos = tenancy.conditionReports.flatMap((report) =>
-    report.photos.map((photo) => ({
-      id: photo.id,
-      area: photo.room,
-      imageUrl: conditionPhotoFileHref(photo.id),
-    })),
-  );
+  const deductionEvidencePhotos = tenancy.conditionReports
+    .filter((report) => report.type === 'MOVE_OUT')
+    .flatMap((report) =>
+      report.photos.map((photo) => ({
+        id: photo.id,
+        area: photo.room,
+        imageUrl: conditionPhotoFileHref(photo.id),
+      })),
+    );
 
   return (
     <div className="max-w-4xl">
@@ -256,23 +261,7 @@ export default async function TenantTenancyPage({
         </div>
       )}
 
-      {/* 5-step progress timeline */}
-      <div className="mb-6 grid gap-2 sm:grid-cols-5">
-        {getTenancyStepLabels(lang).map((step, index) => (
-          <div
-            key={step}
-            className={`rounded-lg border px-3 py-2 text-center text-xs font-semibold ${
-              index < activeStep
-                ? 'border-[rgba(196,154,60,0.3)] bg-[rgba(196,154,60,0.12)] text-[#C49A3C]'
-                : index === activeStep
-                ? 'border-[#C49A3C] bg-[rgba(196,154,60,0.2)] text-[#E8B84B] ring-1 ring-[rgba(196,154,60,0.4)] ring-inset'
-                : 'border-[rgba(196,154,60,0.12)] bg-[#0f172a] text-white/40'
-            }`}
-          >
-            {step}
-          </div>
-        ))}
-      </div>
+      <TenancyStepTimeline activeStep={activeStep} lang={lang} />
 
       {/* Two-column guided layout */}
       <div className="mb-6 grid gap-5 xl:grid-cols-[1.4fr_0.8fr]">
@@ -302,61 +291,20 @@ export default async function TenantTenancyPage({
           </div>
         </section>
 
-        {/* Right: next actions aside */}
-        <aside className="rounded-2xl border border-[rgba(196,154,60,0.15)] bg-[rgba(196,154,60,0.06)] p-5">
-          <h2 className="text-sm font-semibold text-[#E8B84B]">Next actions</h2>
-          <div className="mt-4 space-y-3">
-            <a
-              href="#agreement-section"
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              View Agreement
-            </a>
-            <Link
-              href={getTenantConditionsHref(tenancy.id)}
-              className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-            >
-              <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-              </svg>
-              Condition Reports
-            </Link>
-            {!isLinkedCorporateOccupantOnly && (
-              <>
-                <Link
-                  href="/dashboard/tenant/payments"
-                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-                >
-                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
-                  </svg>
-                  Payments
-                </Link>
-                <Link
-                  href={tenantMessagesHref(tenancy.id)}
-                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-                >
-                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                  </svg>
-                  Messages
-                </Link>
-                <Link
-                  href={`/dashboard/tenant/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`}
-                  className="flex items-center gap-3 rounded-xl border border-[rgba(196,154,60,0.2)] bg-[#1C2740] px-4 py-3 text-sm font-medium text-[#C49A3C] hover:bg-[rgba(196,154,60,0.1)] transition-colors"
-                >
-                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
-                  </svg>
-                  Maintenance
-                </Link>
-              </>
-            )}
-          </div>
-        </aside>
+        <TenancyQuickLinksAside
+          lang={lang}
+          links={[
+            { href: '#agreement-section', label: t('ten_link_agreement', lang), icon: 'agreement', anchor: true },
+            { href: getTenantConditionsHref(tenancy.id), label: t('ten_link_conditions', lang), icon: 'conditions' },
+            ...(!isLinkedCorporateOccupantOnly
+              ? [
+                  { href: '/dashboard/tenant/payments', label: t('ten_link_payments', lang), icon: 'payments' as const },
+                  { href: tenantMessagesHref(tenancy.id), label: t('ten_link_messages', lang), icon: 'messages' as const },
+                  { href: `/dashboard/tenant/maintenance?tenancyId=${encodeURIComponent(tenancy.id)}`, label: t('ten_link_maintenance', lang), icon: 'maintenance' as const },
+                ]
+              : []),
+          ]}
+        />
       </div>
 
       <div className="space-y-5">
@@ -430,45 +378,16 @@ export default async function TenantTenancyPage({
         {/* ── Corporate lease party & occupant roster ────────────────────────── */}
         {isCorporate && (
           <>
-            <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5">
-              <h2 className="text-xs font-semibold text-white/40 uppercase tracking-wider mb-4">
-                Corporate Lease Party
-              </h2>
-              <div className="space-y-3 text-sm">
-                <div>
-                  <p className="text-white/40 text-xs">Company</p>
-                  <p className="font-medium text-white mt-0.5">
-                    {tenancy.companyName ?? 'Corporate tenant'}
-                  </p>
-                  {tenancy.companyRegistrationNo && (
-                    <p className="text-xs text-white/50 mt-0.5">
-                      Registration No. {tenancy.companyRegistrationNo}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-white/40 text-xs">Authorized Signatory</p>
-                  <p className="font-medium text-white mt-0.5">
-                    {tenancy.authorizedSignatoryName ?? tenancy.authorizedSignatoryUser?.name ?? 'Authorized signatory'}
-                  </p>
-                  <p className="text-xs text-white/50 mt-0.5">
-                    {signerLabel}
-                    {tenancy.authorizedSignatoryIC
-                      ? ` · ${
-                          isLinkedCorporateOccupantOnly
-                            ? maskMalaysianIc(tenancy.authorizedSignatoryIC)
-                            : tenancy.authorizedSignatoryIC
-                        }`
-                      : ''}
-                  </p>
-                  {tenancy.authorizedSignatoryUser?.email && (
-                    <p className="text-xs text-white/40 mt-0.5">
-                      {tenancy.authorizedSignatoryUser.email}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
+            <CorporateLeasePartyCard
+              companyName={tenancy.companyName}
+              companyRegistrationNo={tenancy.companyRegistrationNo}
+              signatoryName={tenancy.authorizedSignatoryName ?? tenancy.authorizedSignatoryUser?.name ?? 'Authorized signatory'}
+              signatoryRole={signerLabel}
+              signatoryIc={tenancy.authorizedSignatoryIC}
+              signatoryEmail={tenancy.authorizedSignatoryUser?.email}
+              maskIc={isLinkedCorporateOccupantOnly}
+              lang={lang}
+            />
             <CorporateOccupantRosterManager
               tenancyId={tenancy.id}
               initialOccupants={tenancy.corporateOccupants}
@@ -581,98 +500,110 @@ export default async function TenantTenancyPage({
 
           {/* ── Case 4: NEGOTIATING ────────────────────────────────────────────── */}
           {tenancy.agreement?.status === 'NEGOTIATING' && (
-            <>
-              <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4">
-                <p className="text-[#E8B84B] font-semibold text-sm">
-                  Change request sent
-                </p>
-                <p className="text-[#C49A3C] text-xs mt-1">
-                  Your landlord has been notified. They will revise the agreement
-                  and send you a new version to review.
-                </p>
-                {tenancy.agreement.negotiationNotes && (
-                  <div className="mt-3 bg-[#1C2740] rounded-lg border border-[rgba(196,154,60,0.15)] px-4 py-3">
-                    <p className="text-xs text-white/40 mb-1">Your request:</p>
-                    <p className="text-sm text-white/70">
-                      {tenancy.agreement.negotiationNotes}
-                    </p>
+            isLinkedCorporateOccupantOnly ? (
+              <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
+                {t('corp_readonly_agreement_pending', lang)}
+              </div>
+            ) : (
+              <>
+                <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4">
+                  <p className="text-[#E8B84B] font-semibold text-sm">
+                    Change request sent
+                  </p>
+                  <p className="text-[#C49A3C] text-xs mt-1">
+                    Your landlord has been notified. They will revise the agreement
+                    and send you a new version to review.
+                  </p>
+                  {tenancy.agreement.negotiationNotes && (
+                    <div className="mt-3 bg-[#1C2740] rounded-lg border border-[rgba(196,154,60,0.15)] px-4 py-3">
+                      <p className="text-xs text-white/40 mb-1">Your request:</p>
+                      <p className="text-sm text-white/70">
+                        {tenancy.agreement.negotiationNotes}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <AgreementViewer
+                  agreementId={tenancy.agreement.id}
+                  status={tenancy.agreement.status}
+                  rawContent={tenancy.agreement.rawContent}
+                  plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
+                  plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
+                  redFlags={redFlags}
+                  redFlagsMs={redFlagsMs}
+                  tenantName={tenantDisplayName}
+                  propertyAddress={fullAddress}
+                  readOnly
+                  events={tenancy.agreement.events}
+                  revisions={tenancy.agreement.revisions}
+                  changeRequests={tenancy.agreement.changeRequests}
+                />
+                {canWithdraw && (
+                  <div className="flex justify-end">
+                    <TenantWithdrawButton tenancyId={tenancy.id} />
                   </div>
                 )}
-              </div>
-              <AgreementViewer
-                agreementId={tenancy.agreement.id}
-                status={tenancy.agreement.status}
-                rawContent={tenancy.agreement.rawContent}
-                plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
-                plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
-                redFlags={redFlags}
-                redFlagsMs={redFlagsMs}
-                tenantName={tenantDisplayName}
-                propertyAddress={fullAddress}
-                readOnly
-                events={tenancy.agreement.events}
-                revisions={tenancy.agreement.revisions}
-                changeRequests={tenancy.agreement.changeRequests}
-              />
-              {canWithdraw && (
-                <div className="flex justify-end">
-                  <TenantWithdrawButton tenancyId={tenancy.id} />
-                </div>
-              )}
-            </>
+              </>
+            )
           )}
 
           {/* ── Case 5: PENDING_SIGNATURE_PROOF ────────────────────────────────── */}
           {tenancy.agreement?.status === 'PENDING_SIGNATURE_PROOF' && (
-            <div className="space-y-5">
-              <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4">
-                <p className="text-[#E8B84B] font-semibold text-sm">
-                  Digital signature recorded
-                </p>
-                <p className="text-[#C49A3C] text-xs mt-0.5">
-                  Your digital signature has been stored, but the tenancy will
-                  only start after the signed hard-copy agreement is uploaded and
-                  approved by the landlord.
-                </p>
+            isLinkedCorporateOccupantOnly ? (
+              <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
+                {t('corp_readonly_agreement_pending', lang)}
               </div>
-              <AgreementViewer
-                agreementId={tenancy.agreement.id}
-                status={tenancy.agreement.status}
-                rawContent={tenancy.agreement.rawContent}
-                plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
-                plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
-                redFlags={redFlags}
-                redFlagsMs={redFlagsMs}
-                tenantName={tenantDisplayName}
-                propertyAddress={fullAddress}
-                readOnly
-                events={tenancy.agreement.events}
-                revisions={tenancy.agreement.revisions}
-                changeRequests={tenancy.agreement.changeRequests}
-              />
-              {isCurrentUserAuthorizedSignatory ? (
-                <TenantAgreementSignatureProofUploader
-                  agreementId={tenancy.agreement.id}
-                  status="PENDING_SIGNATURE_PROOF"
-                  isCorporate={isCorporate}
-                  signerLabel={signerLabel}
-                  proofs={tenancy.agreement.signatureProofs.map((proof) => ({
-                    id: proof.id,
-                    originalName: proof.originalName,
-                    mimeType: proof.mimeType,
-                    fileSize: proof.fileSize,
-                    status: proof.status,
-                    rejectionReason: proof.rejectionReason,
-                    createdAt: proof.createdAt,
-                    reviewedAt: proof.reviewedAt,
-                  }))}
-                />
-              ) : (
-                <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
-                  Only the authorized signatory ({signerLabel}) can upload signed hard-copy proof for this corporate agreement.
+            ) : (
+              <div className="space-y-5">
+                <div className="bg-[rgba(196,154,60,0.08)] border border-[rgba(196,154,60,0.2)] rounded-xl px-5 py-4">
+                  <p className="text-[#E8B84B] font-semibold text-sm">
+                    Digital signature recorded
+                  </p>
+                  <p className="text-[#C49A3C] text-xs mt-0.5">
+                    Your digital signature has been stored, but the tenancy will
+                    only start after the signed hard-copy agreement is uploaded and
+                    approved by the landlord.
+                  </p>
                 </div>
-              )}
-            </div>
+                <AgreementViewer
+                  agreementId={tenancy.agreement.id}
+                  status={tenancy.agreement.status}
+                  rawContent={tenancy.agreement.rawContent}
+                  plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
+                  plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
+                  redFlags={redFlags}
+                  redFlagsMs={redFlagsMs}
+                  tenantName={tenantDisplayName}
+                  propertyAddress={fullAddress}
+                  readOnly
+                  events={tenancy.agreement.events}
+                  revisions={tenancy.agreement.revisions}
+                  changeRequests={tenancy.agreement.changeRequests}
+                />
+                {isCurrentUserAuthorizedSignatory ? (
+                  <TenantAgreementSignatureProofUploader
+                    agreementId={tenancy.agreement.id}
+                    status="PENDING_SIGNATURE_PROOF"
+                    isCorporate={isCorporate}
+                    signerLabel={signerLabel}
+                    proofs={tenancy.agreement.signatureProofs.map((proof) => ({
+                      id: proof.id,
+                      originalName: proof.originalName,
+                      mimeType: proof.mimeType,
+                      fileSize: proof.fileSize,
+                      status: proof.status,
+                      rejectionReason: proof.rejectionReason,
+                      createdAt: proof.createdAt,
+                      reviewedAt: proof.reviewedAt,
+                    }))}
+                  />
+                ) : (
+                  <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
+                    Only the authorized signatory ({signerLabel}) can upload signed hard-copy proof for this corporate agreement.
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {tenancy.agreement?.status === 'SIGNED' && (
@@ -709,48 +640,54 @@ export default async function TenantTenancyPage({
                 signedByIp={tenancy.agreement.signedByIp}
                 txHash={tenancy.agreement.txHash}
                 events={tenancy.agreement.events}
-                revisions={tenancy.agreement.revisions}
-                changeRequests={tenancy.agreement.changeRequests}
+                revisions={isLinkedCorporateOccupantOnly ? [] : tenancy.agreement.revisions}
+                changeRequests={isLinkedCorporateOccupantOnly ? [] : tenancy.agreement.changeRequests}
               />
             </>
           )}
 
           {/* ── Case 6: FINALIZED ─────────────────────────────────────────────── */}
           {tenancy.agreement?.status === 'FINALIZED' && (
-            <div className="space-y-5">
-              <AgreementViewer
-                agreementId={tenancy.agreement.id}
-                status={tenancy.agreement.status}
-                rawContent={tenancy.agreement.rawContent}
-                plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
-                plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
-                redFlags={redFlags}
-                redFlagsMs={redFlagsMs}
-                tenantName={tenantDisplayName}
-                propertyAddress={fullAddress}
-                readOnly
-                events={tenancy.agreement.events}
-                revisions={tenancy.agreement.revisions}
-                changeRequests={tenancy.agreement.changeRequests}
-              />
-              {isCurrentUserAuthorizedSignatory ? (
-                <TenantAgreementActions
+            isLinkedCorporateOccupantOnly ? (
+              <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
+                {t('corp_readonly_agreement_pending', lang)}
+              </div>
+            ) : (
+              <div className="space-y-5">
+                <AgreementViewer
                   agreementId={tenancy.agreement.id}
-                  currentVersion={tenancy.agreement.revisions[0]?.versionNumber ?? 1}
-                  isCorporate={isCorporate}
-                  signerLabel={signerLabel}
+                  status={tenancy.agreement.status}
+                  rawContent={tenancy.agreement.rawContent}
+                  plainLanguageSummary={tenancy.agreement.plainLanguageSummary}
+                  plainLanguageSummaryMs={tenancy.agreement.plainLanguageSummaryMs}
+                  redFlags={redFlags}
+                  redFlagsMs={redFlagsMs}
+                  tenantName={tenantDisplayName}
+                  propertyAddress={fullAddress}
+                  readOnly
+                  events={tenancy.agreement.events}
+                  revisions={tenancy.agreement.revisions}
+                  changeRequests={tenancy.agreement.changeRequests}
                 />
-              ) : (
-                <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
-                  Only the authorized signatory ({signerLabel}) can sign or request changes to this corporate agreement.
-                </div>
-              )}
-              {canWithdraw && (
-                <div className="flex justify-end">
-                  <TenantWithdrawButton tenancyId={tenancy.id} />
-                </div>
-              )}
-            </div>
+                {isCurrentUserAuthorizedSignatory ? (
+                  <TenantAgreementActions
+                    agreementId={tenancy.agreement.id}
+                    currentVersion={tenancy.agreement.revisions[0]?.versionNumber ?? 1}
+                    isCorporate={isCorporate}
+                    signerLabel={signerLabel}
+                  />
+                ) : (
+                  <div className="rounded-xl border border-[rgba(196,154,60,0.2)] bg-[rgba(196,154,60,0.06)] px-5 py-4 text-xs text-[#C49A3C]">
+                    Only the authorized signatory ({signerLabel}) can sign or request changes to this corporate agreement.
+                  </div>
+                )}
+                {canWithdraw && (
+                  <div className="flex justify-end">
+                    <TenantWithdrawButton tenancyId={tenancy.id} />
+                  </div>
+                )}
+              </div>
+            )
           )}
         </div>
 
@@ -796,50 +733,13 @@ export default async function TenantTenancyPage({
         )}
 
         {/* Stage 1: On-Chain Proofs & Dispute Evidence Bundle */}
-        {tenancy.status !== 'INVITED' && (() => {
-          const anchorItems: AnchorPanelItem[] = tenancy.blockchainAnchors.map((a) => ({
-            id: a.id,
-            referenceCode: formatAnchorReferenceCode(a.id),
-            recordType: a.recordType,
-            entityId: a.entityId,
-            label: a.label,
-            payloadHash: a.payloadHash,
-            txHash: a.txHash,
-            status: a.status,
-            blockNumber: a.blockNumber,
-            blockTimestamp: a.blockTimestamp?.toISOString() ?? null,
-            lastError: a.lastError,
-            createdAt: a.createdAt.toISOString(),
-            isLegacyFallback: false,
-          }));
-          if (
-            !anchorItems.some((a) => a.recordType === 'AGREEMENT_TEXT') &&
-            tenancy.agreement?.contentHash
-          ) {
-            anchorItems.unshift({
-              id: `legacy-${tenancy.agreement.id}`,
-              referenceCode: formatAnchorReferenceCode(tenancy.agreement.id),
-              recordType: 'AGREEMENT_TEXT',
-              entityId: tenancy.agreement.id,
-              label: defaultAnchorLabel('AGREEMENT_TEXT'),
-              payloadHash: tenancy.agreement.contentHash.toLowerCase(),
-              txHash: tenancy.agreement.txHash,
-              status: tenancy.agreement.txHash ? 'LEGACY' : 'PENDING',
-              blockNumber: null,
-              blockTimestamp: null,
-              lastError: null,
-              createdAt: (tenancy.agreement.signedAt ?? tenancy.agreement.createdAt).toISOString(),
-              isLegacyFallback: true,
-            });
-          }
-          return (
-            <TenancyBlockchainPanel
-              tenancyId={tenancy.id}
-              initialAnchors={anchorItems}
-              readOnly={isLinkedCorporateOccupantOnly}
-            />
-          );
-        })()}
+        {tenancy.status !== 'INVITED' && (
+          <TenancyBlockchainPanel
+            tenancyId={tenancy.id}
+            initialAnchors={buildTenancyAnchorItems(tenancy.blockchainAnchors, tenancy.agreement)}
+            readOnly={isLinkedCorporateOccupantOnly}
+          />
+        )}
 
         {tenancy.agreement?.signedAt && (
           <LhdnStampCertificateCard

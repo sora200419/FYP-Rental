@@ -16,6 +16,7 @@ import {
 } from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
+import { runAfterResponse } from '@/lib/runAfter';
 import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 import { malaysiaTodayIso } from '@/lib/malaysiaTime';
 
@@ -289,13 +290,20 @@ export async function PATCH(
         select: { name: true },
       });
 
-      sendInvitationEmail(
-        newRecipient.email,
-        newRecipient.name ?? 'Tenant',
-        `${tenancy.room.property.address}, ${tenancy.room.property.city}`,
-        landlordUser?.name ?? 'Your landlord',
-        tenancyId,
-      ).catch(console.error);
+      const recipientEmail = newRecipient.email;
+      const recipientName = newRecipient.name ?? 'Tenant';
+
+      runAfterResponse(
+        () =>
+          sendInvitationEmail(
+            recipientEmail,
+            recipientName,
+            `${tenancy.room.property.address}, ${tenancy.room.property.city}`,
+            landlordUser?.name ?? 'Your landlord',
+            tenancyId,
+          ),
+        'tenancies/update-invitation-email',
+      );
     }
 
     return NextResponse.json(

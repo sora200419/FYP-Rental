@@ -13,6 +13,7 @@ import {
 import { computeMeterUsageDelta, formatMeterValue } from '@/lib/meterReadings'
 import { useT } from '@/components/providers/LanguageProvider'
 import { localeFor } from '@/lib/i18n'
+import { formatDateMY } from '@/lib/format'
 
 type ReportSummary = {
   createdAt: string
@@ -252,7 +253,7 @@ export default function ConditionComparisonView({
           </p>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-white">
-              {new Date(moveInReport.createdAt).toLocaleDateString(locale, {
+              {formatDateMY(moveInReport.createdAt, lang, {
                 day: 'numeric', month: 'short', year: 'numeric',
               })}
             </span>
@@ -272,7 +273,7 @@ export default function ConditionComparisonView({
           </p>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold text-white">
-              {new Date(moveOutReport.createdAt).toLocaleDateString(locale, {
+              {formatDateMY(moveOutReport.createdAt, lang, {
                 day: 'numeric', month: 'short', year: 'numeric',
               })}
             </span>

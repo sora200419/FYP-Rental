@@ -4,6 +4,7 @@ import { createNotification } from '@/lib/notifications';
 import { sendKycApprovedEmail } from '@/lib/email';
 import { logAudit, getIp } from '@/lib/audit';
 import { requireActiveSession } from '@/lib/authz';
+import { runAfterResponse } from '@/lib/runAfter';
 
 export async function PATCH(
   request: NextRequest,
@@ -65,8 +66,9 @@ export async function PATCH(
     ipAddress: getIp(request),
   });
 
-  sendKycApprovedEmail(submission.user.email, submission.user.name).catch((err) =>
-    console.error('[kyc] approval email failed:', err),
+  runAfterResponse(
+    () => sendKycApprovedEmail(submission.user.email, submission.user.name),
+    'kyc/approve-email',
   );
 
   await createNotification(

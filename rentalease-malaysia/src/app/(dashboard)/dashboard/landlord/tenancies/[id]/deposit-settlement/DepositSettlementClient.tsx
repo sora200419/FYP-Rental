@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/components/providers/LanguageProvider';
-import { localeFor } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 import {
   canLandlordReviseDeduction,
   canLandlordWithdrawDeduction,
@@ -101,7 +101,6 @@ export default function DepositSettlementClient({
 }: Props) {
   const router = useRouter();
   const { lang, t } = useT();
-  const locale = localeFor(lang);
   const [refund, setRefund] = useState<Refund | null>(initialRefund);
   const [loading, setLoading] = useState(false);
 
@@ -751,11 +750,7 @@ export default function DepositSettlementClient({
               {refund.paidAt && (
                 <p className="text-[#4ade80] text-xs mt-0.5">
                   {t('dep_paid_on', {
-                    date: new Date(refund.paidAt).toLocaleDateString(locale, {
-                      day: 'numeric',
-                      month: 'long',
-                      year: 'numeric',
-                    }),
+                    date: formatDateMY(refund.paidAt, lang),
                   })}
                 </p>
               )}

@@ -175,3 +175,6 @@ export function getUnstartedTenancyCancellationBlocker({
 
 // Invitations with no response are cleared after this many days.
 export const INVITATION_EXPIRY_DAYS = 30;
+
+// Unstarted PENDING tenancies with no deposit submitted and no signature are cleared after this many days.
+export const PENDING_TENANCY_EXPIRY_DAYS = 60;

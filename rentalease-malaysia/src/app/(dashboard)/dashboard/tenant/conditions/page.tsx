@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
@@ -28,7 +27,7 @@ export default async function TenantConditionsPage({
 }: {
   searchParams: Promise<{ tenancyId?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'TENANT') redirect('/login');
   const lang = toLanguage(session.user.language);
 

@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
@@ -13,7 +12,9 @@ import { isPaymentOverdueInMalaysia } from '@/lib/malaysiaTime';
 import { calculateRentLatePenalty } from '@/lib/latePenalty';
 import { depositProofFileHref, isPdfAssetUrl, paymentProofFileHref } from '@/lib/privateFiles';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
-import { localeFor, t, toLanguage } from '@/lib/i18n';
+import { formatCalendarDateUTC } from '@/lib/format';
+import { formatRM, sumMoney, type MoneyLike } from '@/lib/money';
+import { t, toLanguage } from '@/lib/i18n';
 
 const PAGE_SIZE = 20;
 
@@ -22,7 +23,7 @@ export default async function LandlordPaymentsPage({
 }: {
   searchParams: Promise<{ page?: string; year?: string; tab?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -100,15 +101,7 @@ export default async function LandlordPaymentsPage({
           (p) => String(new Date(p.dueDate).getUTCFullYear()) === selectedYear,
         );
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString(localeFor(lang), {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-
-  const formatRM = (amount: unknown) =>
-    `RM ${Number(amount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
+  const formatDate = (date: Date) => formatCalendarDateUTC(date, lang);
 
   const today = new Date();
   const getPaymentDisplayStatus = (payment: (typeof allPayments)[number]) =>
@@ -131,11 +124,8 @@ export default async function LandlordPaymentsPage({
     isPaymentOverdueInMalaysia(p.dueDate, 0, today),
   );
 
-  const collectedTotal = paid.reduce((sum, p) => sum + Number(p.amount), 0);
-  const outstandingTotal = [...pending, ...underReview].reduce(
-    (sum, p) => sum + Number(p.amount),
-    0,
-  );
+  const collectedTotal = sumMoney(paid.map((p) => p.amount));
+  const outstandingTotal = sumMoney([...pending, ...underReview].map((p) => p.amount));
 
   const filteredPayments =
     activeTab === 'review'
@@ -545,7 +535,7 @@ export default async function LandlordPaymentsPage({
 type PaymentWithRelations = {
   id: string;
   dueDate: Date;
-  amount: unknown;
+  amount: MoneyLike;
   status: string;
   proofs: { id: string; imageUrl: string; createdAt: Date }[];
   tenancy: {
@@ -564,7 +554,7 @@ function PaymentRow({
   children,
 }: {
   payment: PaymentWithRelations;
-  formatRM: (a: unknown) => string;
+  formatRM: (a: MoneyLike) => string;
   children: React.ReactNode;
 }) {
   return (
@@ -594,7 +584,7 @@ function PaymentRow({
 
 type DepositTenancy = {
   id: string;
-  depositAmount: unknown;
+  depositAmount: MoneyLike;
   depositStatus: string;
   depositRejectionReason: string | null;
   depositProofs: { id: string; imageUrl: string; createdAt: Date }[];
@@ -611,7 +601,7 @@ function DepositRow({
   children,
 }: {
   tenancy: DepositTenancy;
-  formatRM: (a: unknown) => string;
+  formatRM: (a: MoneyLike) => string;
   children: React.ReactNode;
 }) {
   return (

@@ -1,12 +1,11 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import KycWizard from '@/components/kyc/KycWizard';
 import { getKycPageState } from '@/lib/kyc-workflow';
 
 export default async function KycPage() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session) redirect('/login');
   if (session.user.role === 'ADMIN') redirect('/dashboard/admin');
 
