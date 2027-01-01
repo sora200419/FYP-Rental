@@ -1,22 +1,17 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import type { TenancyStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
-import { toLanguage } from '@/lib/i18n';
-
-const PILL_BASE = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
-
-const STATUS_PILL: Record<string, string> = {
-  INVITED:    `${PILL_BASE} bg-[rgba(250,204,21,0.12)] text-[#facc15] ring-1 ring-[rgba(250,204,21,0.3)] ring-inset`,
-  PENDING:    `${PILL_BASE} bg-[rgba(196,154,60,0.12)] text-[#C49A3C] ring-1 ring-[rgba(196,154,60,0.3)] ring-inset`,
-  ACTIVE:     `${PILL_BASE} bg-[rgba(74,222,128,0.12)] text-[#4ade80] ring-1 ring-[rgba(74,222,128,0.3)] ring-inset`,
-  EXPIRED:    `${PILL_BASE} bg-white/8 text-white/50 ring-1 ring-[rgba(196,154,60,0.15)] ring-inset`,
-  TERMINATED: `${PILL_BASE} bg-[rgba(248,113,113,0.12)] text-[#f87171] ring-1 ring-[rgba(248,113,113,0.3)] ring-inset`,
-};
+import { statusLabel, t, tc, toLanguage } from '@/lib/i18n';
+import {
+  PILL_BASE,
+  TENANCY_STATUS_PILL,
+  formatCalendarDateUTC,
+} from '@/lib/format';
+import { formatRM } from '@/lib/money';
 
 const VALID_STATUSES: readonly TenancyStatus[] = [
   'INVITED',
@@ -26,22 +21,14 @@ const VALID_STATUSES: readonly TenancyStatus[] = [
   'TERMINATED',
 ];
 
-const STATUS_TABS: Array<{ value: string; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'INVITED', label: 'Invited' },
-  { value: 'PENDING', label: 'Pending' },
-  { value: 'ACTIVE', label: 'Active' },
-  { value: 'EXPIRED', label: 'Expired' },
-  { value: 'TERMINATED', label: 'Terminated' },
-];
-
 export default async function LandlordTenanciesPage({
   searchParams,
 }: {
   searchParams: Promise<{ page?: string; status?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const params = await searchParams;
   const safeStatus = VALID_STATUSES.find((s) => s === params.status) ?? null;
@@ -77,14 +64,26 @@ export default async function LandlordTenanciesPage({
     take: pagination.pageSize,
   });
 
+  const statusTabs = [
+    { value: 'all', label: t('payments_tab_all', lang) },
+    ...VALID_STATUSES.map((s) => ({
+      value: s,
+      label: statusLabel('tenancy', s, lang),
+    })),
+  ];
+
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
-          <h1 className="text-2xl font-bold text-white">Tenancies</h1>
+          <h1 className="text-2xl font-bold text-white">{t('ten_list_title', lang)}</h1>
           <p className="text-sm text-white/50 mt-1">
-            {total} {total === 1 ? 'tenancy' : 'tenancies'}{' '}
-            {safeStatus ? `with status ${safeStatus.toLowerCase()}` : 'across all properties'}
+            {tc('ten_list_count', total, lang)}{' '}
+            {safeStatus
+              ? t('ten_list_count_status', lang, {
+                  status: statusLabel('tenancy', safeStatus, lang).toLowerCase(),
+                })
+              : t('ten_list_count_all', lang)}
           </p>
         </div>
         <Link
@@ -94,13 +93,13 @@ export default async function LandlordTenanciesPage({
           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          New Tenancy
+          {t('ten_list_new_btn', lang)}
         </Link>
       </div>
 
       {/* Status filter pills */}
       <div className="mb-5 flex flex-wrap gap-2">
-        {STATUS_TABS.map((tab) => {
+        {statusTabs.map((tab) => {
           const active = statusFilter === tab.value;
           const href =
             tab.value === 'all'
@@ -131,27 +130,27 @@ export default async function LandlordTenanciesPage({
             </svg>
           </div>
           <p className="text-white/70 font-semibold text-base">
-            {safeStatus ? 'No matching tenancies' : 'No tenancies yet'}
+            {safeStatus ? t('ten_list_empty_filtered_title', lang) : t('ten_list_empty_all_title', lang)}
           </p>
           <p className="text-sm text-white/40 mt-1 mb-6">
             {safeStatus
-              ? 'Try switching to another status filter.'
-              : 'Go to a property, add rooms, then create a tenancy from a vacant room.'}
+              ? t('ten_list_empty_filtered_desc', lang)
+              : t('ten_list_empty_all_desc', lang)}
           </p>
           <Link
             href={safeStatus ? '/dashboard/landlord/tenancies' : '/dashboard/landlord/properties'}
             className="inline-flex items-center gap-2 bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 text-[#1C2740] text-sm font-semibold px-4 py-2.5 rounded-lg transition-opacity"
           >
-            {safeStatus ? 'Show All Tenancies' : 'Go to Properties'}
+            {safeStatus ? t('ten_list_show_all', lang) : t('ten_list_go_properties', lang)}
           </Link>
         </div>
       ) : (
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] divide-y divide-[rgba(255,255,255,0.05)]">
           {tenancies.map((tenancy) => {
-            const start = new Date(tenancy.startDate).toLocaleDateString('en-MY', {
+            const start = formatCalendarDateUTC(tenancy.startDate, lang, {
               day: 'numeric', month: 'short', year: 'numeric',
             });
-            const end = new Date(tenancy.endDate).toLocaleDateString('en-MY', {
+            const end = formatCalendarDateUTC(tenancy.endDate, lang, {
               day: 'numeric', month: 'short', year: 'numeric',
             });
 
@@ -170,28 +169,28 @@ export default async function LandlordTenanciesPage({
                   <p className="text-xs text-white/40 mt-0.5">
                     {start} — {end}
                     {' · '}
-                    RM {Number(tenancy.monthlyRent).toLocaleString()}/mo
+                    {t('ten_list_per_mo', lang, { amount: formatRM(tenancy.monthlyRent) })}
                   </p>
                 </div>
                 <div className="flex flex-col items-end gap-2 ml-4 shrink-0">
-                  <span className={STATUS_PILL[tenancy.status] ?? `${PILL_BASE} bg-white/8 text-white/50`}>
-                    {tenancy.status.charAt(0) + tenancy.status.slice(1).toLowerCase()}
+                  <span className={TENANCY_STATUS_PILL[tenancy.status] ?? `${PILL_BASE} bg-white/8 text-white/50`}>
+                    {statusLabel('tenancy', tenancy.status, lang)}
                   </span>
                   {tenancy.agreement ? (
                     <span className="text-xs text-white/40">
-                      Agreement:{' '}
+                      {t('agreement_label', lang)}{' '}
                       <span className="font-medium text-white/60">
-                        {tenancy.agreement.status.replace(/_/g, ' ')}
+                        {statusLabel('agreement', tenancy.agreement.status, lang)}
                       </span>
                     </span>
                   ) : (
-                    <span className="text-xs text-[#facc15] font-medium">No agreement yet</span>
+                    <span className="text-xs text-[#facc15] font-medium">{t('ten_list_no_agreement', lang)}</span>
                   )}
                   <Link
                     href={`/dashboard/landlord/tenancies/${tenancy.id}`}
                     className="text-xs text-[#C49A3C] hover:text-[#E8B84B] hover:underline font-medium"
                   >
-                    View
+                    {t('btn_view', lang)}
                   </Link>
                 </div>
               </div>
@@ -206,8 +205,8 @@ export default async function LandlordTenanciesPage({
         page={pagination.page}
         totalPages={pagination.totalPages}
         total={pagination.total}
-        itemLabel="tenancies"
-        lang={toLanguage(session.user.language)}
+        itemLabel={t('ten_list_items_label', lang)}
+        lang={lang}
       />
     </div>
   );

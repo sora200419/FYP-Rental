@@ -1,18 +1,19 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import RenewForm from './RenewForm';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function RenewPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -40,20 +41,20 @@ export default async function RenewPage({
     <div className="max-w-xl">
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href="/dashboard/landlord/tenancies" className="hover:text-[#C49A3C] transition-colors">
-          Tenancies
+          {t('ten_list_title', lang)}
         </Link>
         <span>/</span>
         <Link href={`/dashboard/landlord/tenancies/${id}`} className="hover:text-[#C49A3C] transition-colors">
           {tenancy.room.property.address} — {tenancy.room.label}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Renew</span>
+        <span className="text-white/70 font-medium">{t('ten_renew_breadcrumb', lang)}</span>
       </div>
 
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">Renew Tenancy</h1>
+        <h1 className="text-2xl font-bold text-white">{t('ten_renew_title', lang)}</h1>
         <p className="text-white/50 text-sm mt-1">
-          Create a new tenancy for {tenancy.tenant.name} in the same room. The tenant will receive an invitation to accept the renewed terms.
+          {t('ten_renew_desc', lang, { name: tenancy.tenant.name })}
         </p>
       </div>
 

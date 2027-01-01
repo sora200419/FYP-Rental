@@ -1,6 +1,5 @@
 // src/app/(dashboard)/dashboard/tenant/page.tsx
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
@@ -13,7 +12,7 @@ import { linkedCorporateOccupantWhere } from '@/lib/corporate-tenancy-access';
 import { localeFor, statusLabel, t, toLanguage, type Language } from '@/lib/i18n';
 
 export default async function TenantDashboard() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
 
   if (!session?.user) redirect('/login');
   if (session.user.role !== 'TENANT') redirect('/dashboard/landlord');

@@ -1,7 +1,6 @@
 // src/app/api/rooms/route.ts
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveSession } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import { z } from 'zod';
 
@@ -27,11 +26,9 @@ const roomSchema = z.object({
 // Returns all rooms for a property the landlord owns.
 // Used by AddRoomForm and the create-tenancy flow to list available rooms.
 export async function GET(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const propertyId = request.nextUrl.searchParams.get('propertyId');
   if (!propertyId)
@@ -72,11 +69,9 @@ export async function GET(request: NextRequest) {
 // POST /api/rooms
 // Creates a new room under a property the landlord owns.
 export async function POST(request: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session)
-    return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD')
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   try {
     const body = await request.json();

@@ -5,6 +5,7 @@ import { createNotification } from '@/lib/notifications';
 import { sendKycRejectedEmail } from '@/lib/email';
 import { logAudit, getIp } from '@/lib/audit';
 import { requireActiveSession } from '@/lib/authz';
+import { runAfterResponse } from '@/lib/runAfter';
 
 const bodySchema = z.object({
   reason: z
@@ -78,8 +79,9 @@ export async function PATCH(
     reason,
   });
 
-  sendKycRejectedEmail(submission.user.email, submission.user.name, reason).catch((err) =>
-    console.error('[kyc] rejection email failed:', err),
+  runAfterResponse(
+    () => sendKycRejectedEmail(submission.user.email, submission.user.name, reason),
+    'kyc/reject-email',
   );
 
   await createNotification(

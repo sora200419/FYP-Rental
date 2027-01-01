@@ -8,6 +8,7 @@ import { buildCorporateTenancyCreateInput } from '@/lib/corporate-tenancy';
 import { tenantReadableTenancyWhere } from '@/lib/corporate-tenancy-access';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { requireActiveSession } from '@/lib/authz';
+import { runAfterResponse } from '@/lib/runAfter';
 import { malaysiaTodayIso } from '@/lib/malaysiaTime';
 import {
   buildPaginationMeta,
@@ -508,13 +509,17 @@ export async function POST(request: Request) {
   });
 
   if (invitationEmail) {
-    sendInvitationEmail(
-      invitationEmail,
-      invitationName,
-      `${room.property.address}, ${room.property.city}`,
-      landlordUser?.name ?? 'Your landlord',
-      tenancy.id,
-    ).catch(console.error);
+    runAfterResponse(
+      () =>
+        sendInvitationEmail(
+          invitationEmail,
+          invitationName,
+          `${room.property.address}, ${room.property.city}`,
+          landlordUser?.name ?? 'Your landlord',
+          tenancy.id,
+        ),
+      'tenancies/create-invitation-email',
+    );
   }
 
   return NextResponse.json(tenancy, { status: 201 });

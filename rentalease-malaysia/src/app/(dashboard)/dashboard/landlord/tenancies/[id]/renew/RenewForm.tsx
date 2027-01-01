@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface Props {
   tenancyId: string;
@@ -12,6 +13,7 @@ interface Props {
 
 export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRent, currentDepositAmount }: Props) {
   const router = useRouter();
+  const { t } = useT();
 
   // Default: new term starts day after current end (or today in MYT if already expired),
   // and runs exactly 12 calendar months (start + 1 year - 1 day) so 12 monthly payments are generated.
@@ -43,14 +45,14 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
     if (startDate < minimumRenewalStart) {
       setError(
         minimumRenewalStart === today
-          ? 'Renewal start date cannot be in the past.'
-          : 'Renewal must start after the current tenancy end date.',
+          ? t('ten_renew_err_past')
+          : t('ten_renew_err_after_end'),
       );
       setSubmitting(false);
       return;
     }
     if (endDate <= startDate) {
-      setError('End date must be after the start date.');
+      setError(t('ten_renew_err_end_order'));
       setSubmitting(false);
       return;
     }
@@ -69,13 +71,13 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
 
       if (!res.ok) {
         const data = await res.json();
-        throw new Error(data.error ?? 'Failed to create renewal');
+        throw new Error(data.error ?? t('ten_renew_err_generic'));
       }
 
       const data = await res.json();
       router.push(`/dashboard/landlord/tenancies/${data.tenancyId}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong');
+      setError(err instanceof Error ? err.message : t('ten_renew_err_unexpected'));
       setSubmitting(false);
     }
   };
@@ -87,7 +89,7 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
     <form onSubmit={handleSubmit} className="space-y-5">
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className={labelClass}>New Start Date</label>
+          <label className={labelClass}>{t('ten_renew_start_label')}</label>
           <input
             type="date"
             value={startDate}
@@ -98,7 +100,7 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
           />
         </div>
         <div>
-          <label className={labelClass}>New End Date</label>
+          <label className={labelClass}>{t('ten_renew_end_label')}</label>
           <input
             type="date"
             value={endDate}
@@ -112,7 +114,7 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
 
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className={labelClass}>Monthly Rent (RM)</label>
+          <label className={labelClass}>{t('ten_renew_rent_label')}</label>
           <input
             type="number"
             value={monthlyRent}
@@ -124,7 +126,7 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
           />
         </div>
         <div>
-          <label className={labelClass}>Security Deposit (RM)</label>
+          <label className={labelClass}>{t('ten_renew_deposit_label')}</label>
           <input
             type="number"
             value={depositAmount}
@@ -138,7 +140,7 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
       </div>
 
       <div className="bg-[rgba(196,154,60,0.06)] border border-[rgba(196,154,60,0.2)] rounded-lg px-4 py-3 text-xs text-[#C49A3C]">
-        A new tenancy invitation will be sent to the tenant. They must accept before you can draft a new agreement.
+        {t('ten_renew_notice')}
       </div>
 
       {error && <p className="text-[#f87171] text-sm">{error}</p>}
@@ -149,14 +151,14 @@ export default function RenewForm({ tenancyId, currentEndDate, currentMonthlyRen
           disabled={submitting}
           className="bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] hover:opacity-90 disabled:opacity-50 text-[#1C2740] font-semibold px-6 py-2.5 rounded-lg text-sm transition-colors"
         >
-          {submitting ? 'Creating renewal…' : 'Create Renewal Tenancy'}
+          {submitting ? t('ten_renew_submitting') : t('ten_renew_submit')}
         </button>
         <button
           type="button"
           onClick={() => router.back()}
           className="border border-white/10 text-white/70 font-semibold px-5 py-2.5 rounded-lg text-sm hover:bg-white/5 transition-colors"
         >
-          Cancel
+          {t('common_cancel')}
         </button>
       </div>
     </form>

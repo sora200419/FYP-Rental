@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import PaymentProofUploader from '@/components/ui/PaymentProofUploader';
@@ -20,7 +19,9 @@ import {
   paymentProofFileHref,
 } from '@/lib/privateFiles';
 import { isZeroDeposit } from '@/lib/tenancyLifecycle';
-import { localeFor, statusLabel, t, toLanguage } from '@/lib/i18n';
+import { statusLabel, t, toLanguage } from '@/lib/i18n';
+import { formatCalendarDateUTC } from '@/lib/format';
+import { formatRM } from '@/lib/money';
 
 const PILL_BASE =
   'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium';
@@ -34,7 +35,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default async function TenantPaymentsPage() {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'TENANT') redirect('/login');
   const lang = toLanguage(session.user.language);
 
@@ -42,15 +43,7 @@ export default async function TenantPaymentsPage() {
     buildTenantPaymentsTenancyQuery(session.user.id),
   );
 
-  const formatDate = (date: Date) =>
-    new Date(date).toLocaleDateString(localeFor(lang), {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-
-  const formatRM = (amount: unknown) =>
-    `RM ${Number(amount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
+  const formatDate = (date: Date) => formatCalendarDateUTC(date, lang);
 
   const today = new Date();
   const overallStats = getTenantPaymentStats(tenancies);

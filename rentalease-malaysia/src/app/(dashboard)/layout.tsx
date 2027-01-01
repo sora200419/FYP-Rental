@@ -1,7 +1,5 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
-import { prisma } from '@/lib/prisma';
+import { getCachedLayoutUser, getCachedSession } from '@/lib/serverSession';
 import KycPendingBanner from '@/components/ui/KycPendingBanner';
 import EmailVerificationBanner from '@/components/ui/EmailVerificationBanner';
 import DashboardShell from '@/components/ui/DashboardShell';
@@ -13,7 +11,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session) redirect('/login');
   if (session.user.isSuspended) redirect('/login?reason=suspended');
 
@@ -23,19 +21,15 @@ export default async function DashboardLayout({
   let rejectedReason: string | null = null;
 
   if (session.user.role !== 'ADMIN') {
-    const user = await prisma.user.findUnique({
-      where: { id: session.user.id },
-      select: {
-        isVerified: true,
-        emailVerifiedAt: true,
-        kycSubmission: { select: { status: true, rejectedReason: true } },
-      },
-    });
+    const user = await getCachedLayoutUser(session.user.id);
     isVerified = user?.isVerified ?? false;
     emailVerified = Boolean(user?.emailVerifiedAt);
     const sub = user?.kycSubmission;
     if (sub?.status === 'PENDING') kycState = 'PENDING';
-    else if (sub?.status === 'REJECTED') { kycState = 'REJECTED'; rejectedReason = sub.rejectedReason ?? null; }
+    else if (sub?.status === 'REJECTED') {
+      kycState = 'REJECTED';
+      rejectedReason = sub.rejectedReason ?? null;
+    }
   }
 
   const lang = toLanguage(session.user.language);

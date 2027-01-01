@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect, notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
@@ -11,14 +10,17 @@ import DeleteRoomButton from '@/components/ui/DeleteRoomButton';
 import PropertyCover from '@/components/ui/PropertyCover';
 import { PageHeader, SectionCard, StatCard } from '@/components/ui/RedesignPrimitives';
 import { getOccupancySummary, getPropertyCover } from '@/lib/uiRedesign';
+import { formatRM } from '@/lib/money';
+import { statusLabel, t, tc, toLanguage } from '@/lib/i18n';
 
 export default async function PropertyDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -45,23 +47,20 @@ export default async function PropertyDetailPage({
 
   if (!property) notFound();
 
-  const formatRM = (amount: unknown) =>
-    `RM ${Number(amount).toLocaleString('en-MY', { minimumFractionDigits: 2 })}`;
-
   const ACTIVE_STATUSES = ['INVITED', 'PENDING', 'ACTIVE'] as const;
   const totalRooms = property.rooms.length;
   const occupiedRooms = property.rooms.filter((r) => {
-    const t = r.tenancies[0] ?? null;
-    return t !== null && (ACTIVE_STATUSES as readonly string[]).includes(t.status);
+    const ten = r.tenancies[0] ?? null;
+    return ten !== null && (ACTIVE_STATUSES as readonly string[]).includes(ten.status);
   }).length;
 
   const cover = getPropertyCover(property.photos);
-  const occupancy = getOccupancySummary({ totalRooms, occupiedRooms });
+  const occupancy = getOccupancySummary({ totalRooms, occupiedRooms }, lang);
 
   return (
     <div className="max-w-3xl">
       <PageHeader
-        eyebrow="Property detail"
+        eyebrow={t('prop_detail_eyebrow', lang)}
         title={property.address}
         description={`${property.city}, ${property.state} ${property.postcode}`}
         action={
@@ -70,7 +69,7 @@ export default async function PropertyDetailPage({
               href={`/dashboard/landlord/properties/${property.id}/edit`}
               className="rounded-lg border border-[rgba(196,154,60,0.3)] px-4 py-2 text-sm font-semibold text-[#C49A3C] transition-colors hover:bg-[rgba(196,154,60,0.08)]"
             >
-              Edit
+              {t('prop_detail_edit', lang)}
             </Link>
             <DeletePropertyButton propertyId={property.id} propertyAddress={property.address} />
           </div>
@@ -79,19 +78,19 @@ export default async function PropertyDetailPage({
 
       {property.rejectedReason ? (
         <div className="mb-6 rounded-xl border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] px-5 py-4 text-sm text-[#f87171]">
-          <p className="font-semibold">This listing was not approved</p>
-          <p className="mt-1 text-xs">Admin feedback: {property.rejectedReason}</p>
+          <p className="font-semibold">{t('prop_detail_rejected_title', lang)}</p>
+          <p className="mt-1 text-xs">{t('prop_detail_rejected_feedback', lang, { reason: property.rejectedReason })}</p>
           <Link
             href={`/dashboard/landlord/properties/${property.id}/edit`}
             className="mt-2 inline-block text-xs font-semibold underline"
           >
-            Update the listing and resubmit →
+            {t('prop_detail_rejected_cta', lang)}
           </Link>
         </div>
       ) : (
         !property.isVerified && (
           <div className="mb-6 rounded-xl border border-[rgba(251,191,36,0.25)] bg-[rgba(251,191,36,0.08)] px-5 py-3 text-xs font-medium text-[#facc15]">
-            Waiting for admin verification. You can add rooms now; tenants can be invited once it is approved.
+            {t('prop_detail_pending_notice', lang)}
           </div>
         )
       )}
@@ -105,39 +104,39 @@ export default async function PropertyDetailPage({
           heightClassName="h-64"
         />
         <div className="grid gap-4 p-5 sm:grid-cols-3">
-          <StatCard label="Property type" value={property.type} />
+          <StatCard label={t('prop_detail_stat_type', lang)} value={property.type} />
           <StatCard
-            label="Occupancy"
+            label={t('prop_detail_stat_occupancy', lang)}
             value={occupancy.label}
             tone={occupancy.tone === 'success' ? 'green' : occupancy.tone === 'warning' ? 'amber' : 'default'}
           />
-          <StatCard label="Rooms" value={totalRooms} />
+          <StatCard label={t('prop_stat_rooms', lang)} value={totalRooms} />
         </div>
       </div>
 
       <div className="space-y-5">
-        <SectionCard title="Property photos">
+        <SectionCard title={t('prop_detail_photos_title', lang)}>
           <PropertyPhotoGallery propertyId={property.id} photos={property.photos} />
           <div className="mt-4 border-t border-[rgba(196,154,60,0.1)] pt-4">
-            <p className="mb-3 text-xs font-medium text-white/50">Add a photo</p>
+            <p className="mb-3 text-xs font-medium text-white/50">{t('prop_detail_add_photo', lang)}</p>
             <PropertyPhotoUploader propertyId={property.id} />
           </div>
         </SectionCard>
 
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
           <h2 className="text-sm font-semibold text-white/50 uppercase tracking-wider mb-4">
-            Property Details
+            {t('prop_detail_info_title', lang)}
           </h2>
           <div className="grid grid-cols-2 gap-4 text-sm">
             <div>
-              <p className="text-white/40">Type</p>
+              <p className="text-white/40">{t('prop_detail_type', lang)}</p>
               <p className="font-medium text-white mt-0.5">
                 {property.type}
               </p>
             </div>
             {property.description && (
               <div className="col-span-2">
-                <p className="text-white/40">Description</p>
+                <p className="text-white/40">{t('prop_detail_description', lang)}</p>
                 <p className="font-medium text-white mt-0.5">
                   {property.description}
                 </p>
@@ -149,11 +148,11 @@ export default async function PropertyDetailPage({
         <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-6">
           <div className="flex items-center justify-between mb-5">
             <h2 className="text-sm font-semibold text-white/50 uppercase tracking-wider">
-              Rooms ({totalRooms})
+              {t('prop_detail_rooms_heading', lang, { count: totalRooms })}
             </h2>
             {totalRooms === 0 && (
               <p className="text-xs text-[#E8B84B] font-medium">
-                Add at least one room to create tenancies
+                {t('prop_detail_rooms_hint', lang)}
               </p>
             )}
           </div>
@@ -164,11 +163,10 @@ export default async function PropertyDetailPage({
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
               </svg>
               <p className="text-white/60 font-medium text-sm">
-                No rooms added yet
+                {t('prop_detail_no_rooms_title', lang)}
               </p>
               <p className="text-white/40 text-xs mt-1">
-                Add &ldquo;Entire Unit&rdquo; for a single-tenant let, or
-                individual rooms for room-by-room rentals.
+                {t('prop_detail_no_rooms_desc', lang)}
               </p>
             </div>
           )}
@@ -189,15 +187,14 @@ export default async function PropertyDetailPage({
                         {room.label}
                       </p>
                       <p className="text-xs text-white/40 mt-0.5">
-                        {room.bathrooms} bathroom
-                        {room.bathrooms > 1 ? 's' : ''}
+                        {tc('prop_detail_bathroom', room.bathrooms, lang)}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-[#C49A3C] font-bold">
                         {formatRM(room.rentAmount)}
                       </p>
-                      <p className="text-xs text-white/40">/month</p>
+                      <p className="text-xs text-white/40">{t('prop_detail_per_month', lang)}</p>
                     </div>
                   </div>
 
@@ -224,29 +221,28 @@ export default async function PropertyDetailPage({
                                 : 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]'
                           }`}
                         >
-                          {currentTenancy.status.charAt(0) +
-                            currentTenancy.status.slice(1).toLowerCase()}
+                          {statusLabel('tenancy', currentTenancy.status, lang)}
                         </span>
                       </div>
                       <Link
                         href={`/dashboard/landlord/tenancies/${currentTenancy.id}`}
                         className="text-xs text-[#C49A3C] hover:underline font-medium"
                       >
-                        View Tenancy →
+                        {t('prop_detail_view_tenancy', lang)}
                       </Link>
                     </div>
                   ) : (
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         <span className="text-xs text-white/40 font-medium">
-                          Vacant
+                          {t('prop_detail_vacant', lang)}
                         </span>
                         {currentTenancy && (
                           <Link
                             href={`/dashboard/landlord/tenancies/${currentTenancy.id}`}
                             className="text-xs text-white/40 hover:text-[#C49A3C] transition-colors"
                           >
-                            View last tenancy →
+                            {t('prop_detail_view_last_tenancy', lang)}
                           </Link>
                         )}
                       </div>
@@ -256,7 +252,7 @@ export default async function PropertyDetailPage({
                           href={`/dashboard/landlord/tenancies/new?roomId=${room.id}`}
                           className="bg-[rgba(74,222,128,0.1)] border border-[rgba(74,222,128,0.25)] hover:opacity-90 text-[#4ade80] text-xs font-semibold px-4 py-2 rounded-lg transition-colors"
                         >
-                          + Create Tenancy
+                          {t('prop_detail_create_tenancy', lang)}
                         </Link>
                       </div>
                     </div>

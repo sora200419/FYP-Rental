@@ -10,7 +10,7 @@ export async function logAudit({
   ipAddress,
   reason,
 }: {
-  actorId: string;
+  actorId: string | null;
   action: string;
   entityName: string;
   entityId: string;

@@ -1,18 +1,19 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { getDeletedTenancyRedirectUrl } from '@/lib/landlordTenancyRedirect';
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import TerminateForm from './TerminateForm';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function TerminatePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { id } = await params;
 
@@ -37,27 +38,27 @@ export default async function TerminatePage({
     <div className="max-w-xl">
       <div className="flex items-center gap-2 text-sm text-white/40 mb-6">
         <Link href="/dashboard/landlord/tenancies" className="hover:text-[#C49A3C] transition-colors">
-          Tenancies
+          {t('ten_list_title', lang)}
         </Link>
         <span>/</span>
         <Link href={`/dashboard/landlord/tenancies/${id}`} className="hover:text-[#C49A3C] transition-colors">
           {tenancy.room.property.address} — {tenancy.room.label}
         </Link>
         <span>/</span>
-        <span className="text-white/70 font-medium">Serve Notice</span>
+        <span className="text-white/70 font-medium">{t('ten_term_breadcrumb', lang)}</span>
       </div>
 
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">Serve Notice to Quit</h1>
+        <h1 className="text-2xl font-bold text-white">{t('ten_term_title', lang)}</h1>
         <p className="text-white/50 text-sm mt-1">
-          Formally terminate this tenancy with {tenancy.tenant.name}. This action is recorded with a timestamp and cannot be undone.
+          {t('ten_term_desc', lang, { name: tenancy.tenant.name })}
         </p>
       </div>
 
       <div className="bg-[rgba(248,113,113,0.08)] border border-[rgba(248,113,113,0.25)] rounded-xl px-5 py-4 mb-6">
-        <p className="text-[#f87171] font-semibold text-sm">This is a legal notice of termination</p>
+        <p className="text-[#f87171] font-semibold text-sm">{t('ten_term_warn_title', lang)}</p>
         <p className="text-[#f87171] text-xs mt-1 leading-relaxed">
-          Ensure you have provided the required notice period as stated in the tenancy agreement before proceeding. The tenancy status will be changed to Terminated immediately.
+          {t('ten_term_warn_body', lang)}
         </p>
       </div>
 

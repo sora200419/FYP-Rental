@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireActiveSession } from '@/lib/authz';
+import { parseJson } from '@/lib/apiHelpers';
 import { prisma } from '@/lib/prisma';
-import { logAudit, getIp } from '@/lib/audit';
+import { getIp } from '@/lib/audit';
+import { deletePropertyPhoto } from '@/lib/cloudinary';
 import { createNotification } from '@/lib/notifications';
 import {
   PROPERTY_LOCATION_FIELDS,
@@ -11,26 +12,20 @@ import {
 } from '@/lib/propertySchema';
 
 // PATCH /api/properties/[id]
-// Landlord edits a listing. A rejected or revoked listing is resubmitted for
-// admin review; a verified one goes back to review only if its location
-// changes (getPropertyEditEffect). The location is locked while any room has
-// an open tenancy, because signed agreements name the address.
+// Landlord edits a listing. Rejected/revoked listings resubmit for admin review;
+// verified ones re-enter review only when location changes. Location is locked
+// while any room has an open tenancy because signed agreements name the address.
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
-  const parsed = propertySchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? 'Invalid input' },
-      { status: 400 },
-    );
-  }
+  const parsed = await parseJson(req, propertySchema, 'Invalid input');
+  if (!parsed.ok) return parsed.response;
   const data = parsed.data;
 
   const property = await prisma.property.findFirst({
@@ -44,7 +39,11 @@ export async function PATCH(
       rejectedReason: true,
       _count: {
         select: {
-          rooms: { where: { tenancies: { some: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } } } } },
+          rooms: {
+            where: {
+              tenancies: { some: { status: { in: ['INVITED', 'PENDING', 'ACTIVE'] } } },
+            },
+          },
         },
       },
     },
@@ -97,61 +96,85 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
-  if (session.user.role !== 'LANDLORD') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireActiveSession(['LANDLORD']);
+  if (!auth.ok) return auth.response;
+  const { session } = auth;
 
   const { id } = await params;
+  const ip = getIp(req);
 
-  const property = await prisma.property.findFirst({
-    where: { id, landlordId: session.user.id },
-    include: {
-      rooms: {
-        include: {
-          tenancies: {
-            where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] } },
-            select: { id: true },
+  const outcome = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Property" WHERE id = ${id} FOR UPDATE
+    `;
+    if (locked.length === 0) return { kind: 'not_found' as const };
+
+    const property = await tx.property.findFirst({
+      where: { id, landlordId: session.user.id },
+      include: {
+        photos: { select: { publicId: true } },
+        rooms: {
+          include: {
+            tenancies: {
+              where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] } },
+              select: { id: true },
+            },
           },
         },
       },
-    },
+    });
+    if (!property) return { kind: 'not_found' as const };
+
+    if (property.rooms.some((r) => r.tenancies.length > 0)) {
+      return { kind: 'has_tenancies' as const };
+    }
+
+    for (const room of property.rooms) {
+      await tx.auditLog.create({
+        data: {
+          actorId: session.user.id,
+          action: 'ROOM_DELETED',
+          entityName: 'Room',
+          entityId: room.id,
+          previousData: JSON.parse(JSON.stringify(room)),
+          ipAddress: ip,
+        },
+      });
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: 'PROPERTY_DELETED',
+        entityName: 'Property',
+        entityId: id,
+        previousData: JSON.parse(JSON.stringify(property)),
+        ipAddress: ip,
+      },
+    });
+
+    await tx.room.deleteMany({ where: { propertyId: id } });
+    await tx.property.delete({ where: { id } });
+
+    return {
+      kind: 'deleted' as const,
+      photoPublicIds: property.photos.map((p) => p.publicId),
+    };
   });
 
-  if (!property) return NextResponse.json({ error: 'Property not found' }, { status: 404 });
-
-  const hasActiveTenancy = property.rooms.some((r) => r.tenancies.length > 0);
-  if (hasActiveTenancy) {
+  if (outcome.kind === 'not_found') {
+    return NextResponse.json({ error: 'Property not found' }, { status: 404 });
+  }
+  if (outcome.kind === 'has_tenancies') {
     return NextResponse.json(
       { error: 'Cannot delete a property that has tenancy records. All tenancies must be fully settled first.' },
       { status: 409 },
     );
   }
 
-  const ip = getIp(req);
-
-  for (const room of property.rooms) {
-    await logAudit({
-      actorId: session.user.id,
-      action: 'ROOM_DELETED',
-      entityName: 'Room',
-      entityId: room.id,
-      previousData: room as object,
-      ipAddress: ip,
-    });
-  }
-
-  await logAudit({
-    actorId: session.user.id,
-    action: 'PROPERTY_DELETED',
-    entityName: 'Property',
-    entityId: id,
-    previousData: property as object,
-    ipAddress: ip,
-  });
-
-  // Delete rooms first (no cascade), then property (photos cascade via schema)
-  await prisma.room.deleteMany({ where: { propertyId: id } });
-  await prisma.property.delete({ where: { id } });
+  await Promise.allSettled(
+    outcome.photoPublicIds.map((publicId) => deletePropertyPhoto(publicId)),
+  );
 
   return NextResponse.json({ message: 'Property deleted' });
 }

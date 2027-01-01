@@ -9,6 +9,7 @@ import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { useToast } from '@/components/ui/ToastProvider';
 import { useT } from '@/components/providers/LanguageProvider';
 import { localeFor } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
 import { safeParseJson } from '@/lib/safeJson';
 import { formatMeterValue } from '@/lib/meterReadings';
 import {
@@ -412,7 +413,7 @@ export default function ConditionReportCard({
     (Boolean(counterNote) || counterPhotos.length > 0);
 
   const formatDate = (dateStr: string) =>
-    new Date(dateStr).toLocaleDateString(locale, {
+    formatDateMY(dateStr, lang, {
       day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
     });
 

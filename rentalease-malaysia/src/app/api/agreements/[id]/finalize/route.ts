@@ -116,9 +116,14 @@ export async function PATCH(
     );
   }
 
-  if (!['PENDING', 'ACTIVE'].includes(agreement.tenancy.status)) {
+  if (agreement.tenancy.status !== 'PENDING') {
     return NextResponse.json(
-      { error: 'Agreement cannot be finalized because the tenancy has ended' },
+      {
+        error:
+          agreement.tenancy.status === 'ACTIVE'
+            ? 'Agreement terms cannot be finalized or overwritten after the tenancy is already active.'
+            : 'Agreement cannot be finalized from the tenancy’s current status.',
+      },
       { status: 409 },
     );
   }
@@ -169,19 +174,36 @@ export async function PATCH(
     );
   }
 
-  let finalized = false;
-  await prisma.$transaction(async (tx) => {
+  const txOutcome = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Tenancy" WHERE id = ${agreement.tenancy.id} FOR UPDATE`;
+
+    const freshTenancy = await tx.tenancy.findUnique({
+      where: { id: agreement.tenancy.id },
+      select: { status: true, depositStatus: true, depositAmount: true },
+    });
+    if (!freshTenancy || freshTenancy.status !== 'PENDING') {
+      return 'tenancy_state' as const;
+    }
+
+    const freshDepositSen = Math.round(Number(freshTenancy.depositAmount) * 100);
+    if (
+      (freshTenancy.depositStatus === 'UNDER_REVIEW' ||
+        freshTenancy.depositStatus === 'PAID') &&
+      confirmedDepositSen !== freshDepositSen
+    ) {
+      return 'deposit_locked' as const;
+    }
+
     const { count } = await tx.agreement.updateMany({
       where: { id, status: { in: ['DRAFT', 'NEGOTIATING'] } },
       data: { status: 'FINALIZED' },
     });
     if (count === 0) {
-      return;
+      return 'already_finalized' as const;
     }
-    finalized = true;
 
     const resetRejectedDeposit =
-      confirmedDepositSen === 0 && agreement.tenancy.depositStatus === 'REJECTED';
+      confirmedDepositSen === 0 && freshTenancy.depositStatus === 'REJECTED';
 
     await tx.tenancy.update({
       where: { id: agreement.tenancy.id },
@@ -214,13 +236,18 @@ export async function PATCH(
         },
       }),
     });
+
+    return 'ok' as const;
   });
 
-  if (!finalized) {
-    return NextResponse.json(
-      { error: 'Agreement was finalized by another request — refresh to see the latest state.' },
-      { status: 409 },
-    );
+  if (txOutcome !== 'ok') {
+    const message =
+      txOutcome === 'deposit_locked'
+        ? 'Security deposit amount cannot be changed after deposit proof has been submitted or approved.'
+        : txOutcome === 'tenancy_state'
+          ? 'Agreement terms cannot be finalized because the tenancy is no longer pending.'
+          : 'Agreement was finalized by another request — refresh to see the latest state.';
+    return NextResponse.json({ error: message }, { status: 409 });
   }
 
   const recipientUserId =

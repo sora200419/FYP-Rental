@@ -1,15 +1,10 @@
 // GET /api/cron/expire-tenancies
-// Runs once a day (scheduled in vercel.json). It:
-//   1. moves ACTIVE tenancies whose endDate has passed to EXPIRED and frees
-//      their rooms, and
-//   2. clears invitations with no response after INVITATION_EXPIRY_DAYS, and
-//   3. sends TENANCY_ENDING_SOON notifications and emails 30 and 7 days before
-//      the end date.
-//
-// Protected with CRON_SECRET. Vercel Cron sends `Authorization: Bearer <CRON_SECRET>`
-// automatically when the CRON_SECRET environment variable is set.
+// Runs once a day (scheduled in vercel.json). Protected with CRON_SECRET.
+// Uses batch notification de-duplication (1 query per notification type instead
+// of N+1 per row) and attributes automated deletions to actorId: null (System).
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import type { NotificationType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { createNotification } from '@/lib/notifications';
 import {
@@ -24,7 +19,10 @@ import {
   TenancyCancellationBlockedError,
   TenancyNotFoundError,
 } from '@/lib/tenancyCancellation';
-import { INVITATION_EXPIRY_DAYS } from '@/lib/tenancyLifecycle';
+import {
+  INVITATION_EXPIRY_DAYS,
+  PENDING_TENANCY_EXPIRY_DAYS,
+} from '@/lib/tenancyLifecycle';
 import { tenantTenancyHref } from '@/lib/tenantLinks';
 import { addCalendarDaysIso, malaysiaTodayIso, utcDateOnly } from '@/lib/malaysiaTime';
 import { processPendingAnchorsForCron } from '@/lib/blockchainAnchors';
@@ -45,6 +43,31 @@ function safeBearerEquals(header: string | null, secret: string): boolean {
   const a = crypto.createHash('sha256').update(header).digest();
   const b = crypto.createHash('sha256').update(expected).digest();
   return crypto.timingSafeEqual(a, b);
+}
+
+const notifKey = (userId: string, title: string, link: string) =>
+  `${userId}|${title}|${link}`;
+
+/**
+ * Fetches existing notifications for a batch of users & type in a single query
+ * and returns a Set of `userId|title|link` keys for O(1) de-duplication.
+ */
+async function loadExistingNotifKeys(
+  userIds: string[],
+  type: NotificationType,
+  titles?: string[],
+): Promise<Set<string>> {
+  const uniqueIds = Array.from(new Set(userIds));
+  if (uniqueIds.length === 0) return new Set();
+  const rows = await prisma.notification.findMany({
+    where: {
+      userId: { in: uniqueIds },
+      type,
+      ...(titles && titles.length > 0 ? { title: { in: titles } } : {}),
+    },
+    select: { userId: true, title: true, link: true },
+  });
+  return new Set(rows.map((r) => notifKey(r.userId, r.title, r.link ?? '')));
 }
 
 const tenancyEndingSelect = {
@@ -68,8 +91,7 @@ export async function GET(request: NextRequest) {
   if (!secret) {
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 });
   }
-  const authHeader = request.headers.get('authorization');
-  if (!safeBearerEquals(authHeader, secret)) {
+  if (!safeBearerEquals(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ error: 'Unauthorised' }, { status: 401 });
   }
 
@@ -77,8 +99,7 @@ export async function GET(request: NextRequest) {
   const todayMyt = malaysiaTodayIso(now);
   const expireCutoff = new Date(`${todayMyt}T00:00:00.000Z`);
 
-  // 1. Expire tenancies whose endDate calendar day has passed in Malaysia time,
-  //    then recompute availability per room in separate small transactions.
+  // 1. Expire ACTIVE tenancies whose final calendar day has passed in Malaysia time.
   const toExpire = await prisma.tenancy.findMany({
     where: { status: 'ACTIVE', endDate: { lt: expireCutoff } },
     select: { id: true, roomId: true },
@@ -108,31 +129,53 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // 2. Invitations nobody answered. Recorded in the audit log under the
-  //    landlord (AuditLog needs a user), with the reason saying it was automatic.
-  const staleInvitations = await prisma.tenancy.findMany({
-    where: {
-      status: 'INVITED',
-      createdAt: { lt: new Date(now.getTime() - INVITATION_EXPIRY_DAYS * DAY_MS) },
-    },
-    select: {
-      id: true,
-      tenantId: true,
-      room: { select: { label: true, property: { select: { landlordId: true, address: true } } } },
-    },
-  });
+  // 2. Clear unanswered INVITED tenancies (>30d) and abandoned unstarted PENDING tenancies (>60d).
+  //    Recorded under actorId: null (System) since AuditLog.actorId is nullable.
+  const [staleInvitations, stalePending] = await Promise.all([
+    prisma.tenancy.findMany({
+      where: {
+        status: 'INVITED',
+        createdAt: { lt: new Date(now.getTime() - INVITATION_EXPIRY_DAYS * DAY_MS) },
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        room: { select: { label: true, property: { select: { landlordId: true, address: true } } } },
+      },
+    }),
+    prisma.tenancy.findMany({
+      where: {
+        status: 'PENDING',
+        depositStatus: { in: ['PENDING', 'REJECTED'] },
+        updatedAt: { lt: new Date(now.getTime() - PENDING_TENANCY_EXPIRY_DAYS * DAY_MS) },
+        OR: [
+          { agreement: null },
+          { agreement: { status: { in: ['DRAFT', 'FINALIZED', 'NEGOTIATING'] } } },
+        ],
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        room: { select: { label: true, property: { select: { landlordId: true, address: true } } } },
+      },
+    }),
+  ]);
+
   let expiredInvitations = 0;
+  let expiredPending = 0;
+  const expiryNotifTasks: Promise<unknown>[] = [];
+
   for (const invitation of staleInvitations) {
     const { landlordId, address } = invitation.room.property;
     try {
       await deleteUnstartedTenancy({
         tenancyId: invitation.id,
-        actorId: landlordId,
+        actorId: null,
         action: 'TENANCY_INVITATION_EXPIRED',
         reason: `Automatically removed: no response within ${INVITATION_EXPIRY_DAYS} days`,
       });
       expiredInvitations += 1;
-      const results = await Promise.allSettled([
+      expiryNotifTasks.push(
         createNotification(
           landlordId,
           'INVITATION_RESPONDED',
@@ -147,12 +190,7 @@ export async function GET(request: NextRequest) {
           `The tenancy invitation for ${address} expired because it was not answered within ${INVITATION_EXPIRY_DAYS} days.`,
           '/dashboard/tenant',
         ),
-      ]);
-      for (const r of results) {
-        if (r.status === 'rejected') {
-          console.error('[cron] Invitation-expired notification failed:', r.reason);
-        }
-      }
+      );
     } catch (error) {
       if (
         error instanceof TenancyNotFoundError ||
@@ -164,9 +202,53 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  // 3. Ending-soon reminders aligned to Malaysia calendar days.
-  //    Skip tenancies that already have an open renewal, and de-duplicate against
-  //    retries or dashboard triggers using matching (userId, type, link, title).
+  for (const tenancy of stalePending) {
+    const { landlordId, address } = tenancy.room.property;
+    try {
+      await deleteUnstartedTenancy({
+        tenancyId: tenancy.id,
+        actorId: null,
+        action: 'TENANCY_PENDING_EXPIRED',
+        reason: `Automatically removed: unstarted pending tenancy inactive for ${PENDING_TENANCY_EXPIRY_DAYS} days`,
+      });
+      expiredPending += 1;
+      expiryNotifTasks.push(
+        createNotification(
+          landlordId,
+          'INVITATION_RESPONDED',
+          'Pending tenancy expired',
+          `The unstarted tenancy for ${tenancy.room.label} at ${address} was inactive for ${PENDING_TENANCY_EXPIRY_DAYS} days (no deposit or signature) and was cleared. The room is available again.`,
+          '/dashboard/landlord/tenancies',
+        ),
+        createNotification(
+          tenancy.tenantId,
+          'INVITATION_RESPONDED',
+          'Pending tenancy expired',
+          `The unstarted tenancy for ${address} expired after ${PENDING_TENANCY_EXPIRY_DAYS} days of inactivity.`,
+          '/dashboard/tenant',
+        ),
+      );
+    } catch (error) {
+      if (
+        error instanceof TenancyNotFoundError ||
+        error instanceof TenancyCancellationBlockedError
+      ) {
+        continue;
+      }
+      console.error(`[cron] Could not expire pending tenancy ${tenancy.id}:`, error);
+    }
+  }
+
+  if (expiryNotifTasks.length > 0) {
+    const expiryResults = await Promise.allSettled(expiryNotifTasks);
+    for (const r of expiryResults) {
+      if (r.status === 'rejected') {
+        console.error('[cron] Expiry notification failed:', r.reason);
+      }
+    }
+  }
+
+  // 3. Ending-soon reminders (30 and 7 days out) with batched de-duplication.
   const baseUrl = (process.env.NEXTAUTH_URL ?? '').replace(/\/+$/, '');
   const notifyPromises: Promise<unknown>[] = [];
   const notifiedCounts: Record<number, number> = {};
@@ -196,12 +278,15 @@ export async function GET(request: NextRequest) {
         ? 'Your tenancy is ending in 30 days. Contact your landlord about renewal.'
         : 'Your tenancy is ending in 7 days. Please prepare for move-out.';
 
-    let sentForWindow = 0;
+    const existingKeys = await loadExistingNotifKeys(
+      ending.flatMap((t) => [t.room.property.landlord.id, t.tenantId]),
+      'TENANCY_ENDING_SOON',
+      [landlordTitle, tenantTitle],
+    );
 
+    let sentForWindow = 0;
     for (const t of ending) {
       const { address, landlord } = t.room.property;
-      // Same in-app links as lib/endingSoonNotifications.ts, which de-duplicates
-      // by link — a different link here would produce duplicate notifications.
       const landlordLink = `/dashboard/landlord/tenancies/${t.id}`;
       const tenantLink = tenantTenancyHref(t.id);
       const landlordEmailLink =
@@ -209,64 +294,19 @@ export async function GET(request: NextRequest) {
           ? `${baseUrl}/dashboard/landlord/tenancies/${t.id}/renew`
           : `${baseUrl}${landlordLink}`;
 
-      const [existingLandlord, existingTenant] = await Promise.all([
-        prisma.notification.findFirst({
-          where: {
-            userId: landlord.id,
-            type: 'TENANCY_ENDING_SOON',
-            link: landlordLink,
-            title: landlordTitle,
-          },
-          select: { id: true },
-        }),
-        prisma.notification.findFirst({
-          where: {
-            userId: t.tenantId,
-            type: 'TENANCY_ENDING_SOON',
-            link: tenantLink,
-            title: tenantTitle,
-          },
-          select: { id: true },
-        }),
-      ]);
-
       let notifiedAny = false;
-      if (!existingLandlord) {
+      if (!existingKeys.has(notifKey(landlord.id, landlordTitle, landlordLink))) {
         notifiedAny = true;
         notifyPromises.push(
-          createNotification(
-            landlord.id,
-            'TENANCY_ENDING_SOON',
-            landlordTitle,
-            landlordMessage,
-            landlordLink,
-          ),
-          sendTenancyEndingSoonEmail(
-            landlord.email,
-            landlord.name,
-            address,
-            daysLeft,
-            landlordEmailLink,
-          ),
+          createNotification(landlord.id, 'TENANCY_ENDING_SOON', landlordTitle, landlordMessage, landlordLink),
+          sendTenancyEndingSoonEmail(landlord.email, landlord.name, address, daysLeft, landlordEmailLink),
         );
       }
-      if (!existingTenant) {
+      if (!existingKeys.has(notifKey(t.tenantId, tenantTitle, tenantLink))) {
         notifiedAny = true;
         notifyPromises.push(
-          createNotification(
-            t.tenantId,
-            'TENANCY_ENDING_SOON',
-            tenantTitle,
-            tenantMessage,
-            tenantLink,
-          ),
-          sendTenancyEndingSoonEmail(
-            t.tenant.email,
-            t.tenant.name,
-            address,
-            daysLeft,
-            `${baseUrl}${tenantLink}`,
-          ),
+          createNotification(t.tenantId, 'TENANCY_ENDING_SOON', tenantTitle, tenantMessage, tenantLink),
+          sendTenancyEndingSoonEmail(t.tenant.email, t.tenant.name, address, daysLeft, `${baseUrl}${tenantLink}`),
         );
       }
       if (notifiedAny) sentForWindow += 1;
@@ -275,14 +315,7 @@ export async function GET(request: NextRequest) {
     notifiedCounts[daysLeft] = sentForWindow;
   }
 
-  const results = await Promise.allSettled(notifyPromises);
-  for (const r of results) {
-    if (r.status === 'rejected') {
-      console.error('[cron] Ending-soon notification/email failed:', r.reason);
-    }
-  }
-
-  // 4. Retry pending/failed blockchain anchors, backfill legacy agreements, and sync receipts.
+  // 4. Retry pending/failed blockchain anchors and sync receipts.
   let anchorsRetried = 0;
   let anchorsConfirmed = 0;
   try {
@@ -293,7 +326,7 @@ export async function GET(request: NextRequest) {
     console.error('[cron] Blockchain anchor catch-up failed:', error);
   }
 
-  // 5. Rent due in 3 days reminder (Malaysia calendar day).
+  // 5. Rent due in 3 days reminder (batched de-duplication).
   let rentDueSoonNotified = 0;
   const dueSoonTasks: Promise<unknown>[] = [];
   try {
@@ -315,31 +348,30 @@ export async function GET(request: NextRequest) {
           select: {
             tenantId: true,
             tenant: { select: { name: true, email: true } },
-            room: {
-              select: {
-                property: { select: { address: true } },
-              },
-            },
+            room: { select: { property: { select: { address: true } } } },
           },
         },
       },
     });
 
-    for (const payment of upcomingPayments) {
+    const dueSoonEntries = upcomingPayments.map((payment) => {
       const monthLabel = formatRentMonthLabel(payment.dueDate);
-      const title = `Rent due in 3 days (${monthLabel})`;
-      const link = '/dashboard/tenant/payments';
-      const existing = await prisma.notification.findFirst({
-        where: {
-          userId: payment.tenancy.tenantId,
-          type: 'RENT_DUE_SOON',
-          title,
-          link,
-        },
-        select: { id: true },
-      });
-      if (existing) continue;
+      return {
+        payment,
+        monthLabel,
+        title: `Rent due in 3 days (${monthLabel})`,
+        link: '/dashboard/tenant/payments',
+      };
+    });
 
+    const existingDueSoon = await loadExistingNotifKeys(
+      dueSoonEntries.map((e) => e.payment.tenancy.tenantId),
+      'RENT_DUE_SOON',
+      Array.from(new Set(dueSoonEntries.map((e) => e.title))),
+    );
+
+    for (const { payment, monthLabel, title, link } of dueSoonEntries) {
+      if (existingDueSoon.has(notifKey(payment.tenancy.tenantId, title, link))) continue;
       const amountStr = Number(payment.amount).toFixed(2);
       const address = payment.tenancy.room.property.address;
       const dueDateIso = utcDateOnly(payment.dueDate);
@@ -367,7 +399,7 @@ export async function GET(request: NextRequest) {
     console.error('[cron] Rent due-soon reminder failed:', error);
   }
 
-  // 6. Overdue rent reminders on day 1, 7, and 14 after grace period.
+  // 6. Overdue rent reminders on day 1, 7, and 14 after grace period (batched de-duplication).
   let rentOverdueNotified = 0;
   const overdueTasks: Promise<unknown>[] = [];
   try {
@@ -401,43 +433,40 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    for (const payment of overdueCandidates) {
+    const eligibleOverdue = overdueCandidates.flatMap((payment) => {
       const graceDays = payment.tenancy.agreementPreferences?.gracePeriodDays ?? 0;
       const overdueDays = getRentOverdueDays(payment.dueDate, graceDays, now);
-      if (!shouldSendOverdueReminder(overdueDays)) continue;
-
+      if (!shouldSendOverdueReminder(overdueDays)) return [];
       const monthLabel = formatRentMonthLabel(payment.dueDate);
+      return [
+        {
+          payment,
+          overdueDays,
+          monthLabel,
+          tenantTitle: `Rent overdue by ${overdueDays} day(s) (${monthLabel})`,
+          landlordTitle: `Tenant rent overdue by ${overdueDays} day(s) (${monthLabel})`,
+        },
+      ];
+    });
+
+    const existingOverdue = await loadExistingNotifKeys(
+      eligibleOverdue.flatMap((e) => [
+        e.payment.tenancy.tenantId,
+        e.payment.tenancy.room.property.landlord.id,
+      ]),
+      'RENT_OVERDUE',
+      Array.from(new Set(eligibleOverdue.flatMap((e) => [e.tenantTitle, e.landlordTitle]))),
+    );
+
+    for (const { payment, overdueDays, monthLabel, tenantTitle, landlordTitle } of eligibleOverdue) {
       const amountStr = Number(payment.amount).toFixed(2);
       const address = payment.tenancy.room.property.address;
       const landlord = payment.tenancy.room.property.landlord;
-      const tenantTitle = `Rent overdue by ${overdueDays} day(s) (${monthLabel})`;
-      const landlordTitle = `Tenant rent overdue by ${overdueDays} day(s) (${monthLabel})`;
       const tenantLink = '/dashboard/tenant/payments';
       const landlordLink = '/dashboard/landlord/payments';
 
-      const [existingTenant, existingLandlord] = await Promise.all([
-        prisma.notification.findFirst({
-          where: {
-            userId: payment.tenancy.tenantId,
-            type: 'RENT_OVERDUE',
-            title: tenantTitle,
-            link: tenantLink,
-          },
-          select: { id: true },
-        }),
-        prisma.notification.findFirst({
-          where: {
-            userId: landlord.id,
-            type: 'RENT_OVERDUE',
-            title: landlordTitle,
-            link: landlordLink,
-          },
-          select: { id: true },
-        }),
-      ]);
-
       let sentAny = false;
-      if (!existingTenant) {
+      if (!existingOverdue.has(notifKey(payment.tenancy.tenantId, tenantTitle, tenantLink))) {
         sentAny = true;
         overdueTasks.push(
           createNotification(
@@ -458,7 +487,7 @@ export async function GET(request: NextRequest) {
           ),
         );
       }
-      if (!existingLandlord) {
+      if (!existingOverdue.has(notifKey(landlord.id, landlordTitle, landlordLink))) {
         sentAny = true;
         overdueTasks.push(
           createNotification(
@@ -485,7 +514,7 @@ export async function GET(request: NextRequest) {
     console.error('[cron] Rent overdue reminder failed:', error);
   }
 
-  // 7. LHDN 30-day stamping deadline reminders (7 days left and 1 day overdue).
+  // 7. LHDN 30-day stamping deadline reminders (7d left & 1d overdue, batched de-dup).
   let stampDeadlineNotified = 0;
   const stampTasks: Promise<unknown>[] = [];
   try {
@@ -519,84 +548,49 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    for (const ag of unstamped) {
-      if (!ag.signedAt) continue;
+    const eligibleStamp = unstamped.flatMap((ag) => {
+      if (!ag.signedAt) return [];
       const deadlineInfo = getStampingDeadlineInfo(ag.signedAt, now);
-      if (deadlineInfo.daysRemaining !== 7 && deadlineInfo.daysRemaining !== -1) continue;
-
-      const address = ag.tenancy.room.property.address;
-      const landlord = ag.tenancy.room.property.landlord;
-      const landlordLink = `/dashboard/landlord/tenancies/${ag.tenancyId}`;
-      const tenantLink = tenantTenancyHref(ag.tenancyId);
+      if (deadlineInfo.daysRemaining !== 7 && deadlineInfo.daysRemaining !== -1) return [];
       const title =
         deadlineInfo.daysRemaining < 0
           ? 'LHDN stamp duty deadline passed'
           : 'LHDN stamp duty due in 7 days';
+      return [{ ag, deadlineInfo, title }];
+    });
+
+    const existingStamp = await loadExistingNotifKeys(
+      eligibleStamp.flatMap((e) => [
+        e.ag.tenancy.room.property.landlord.id,
+        e.ag.tenancy.tenantId,
+      ]),
+      'STAMP_DUTY_DEADLINE',
+      Array.from(new Set(eligibleStamp.map((e) => e.title))),
+    );
+
+    for (const { ag, deadlineInfo, title } of eligibleStamp) {
+      const address = ag.tenancy.room.property.address;
+      const landlord = ag.tenancy.room.property.landlord;
+      const landlordLink = `/dashboard/landlord/tenancies/${ag.tenancyId}`;
+      const tenantLink = tenantTenancyHref(ag.tenancyId);
       const body =
         deadlineInfo.daysRemaining < 0
           ? `The 30-day stamping deadline (${deadlineInfo.deadlineIso}) for ${address} has passed. Upload your e-Duti Setem certificate promptly.`
           : `Stamping for ${address} is due on ${deadlineInfo.deadlineIso} via LHDN MyTax (e-Duti Setem).`;
 
-      const [existingLandlord, existingTenant] = await Promise.all([
-        prisma.notification.findFirst({
-          where: {
-            userId: landlord.id,
-            type: 'STAMP_DUTY_DEADLINE',
-            title,
-            link: landlordLink,
-          },
-          select: { id: true },
-        }),
-        prisma.notification.findFirst({
-          where: {
-            userId: ag.tenancy.tenantId,
-            type: 'STAMP_DUTY_DEADLINE',
-            title,
-            link: tenantLink,
-          },
-          select: { id: true },
-        }),
-      ]);
-
       let sentAny = false;
-      if (!existingLandlord) {
+      if (!existingStamp.has(notifKey(landlord.id, title, landlordLink))) {
         sentAny = true;
         stampTasks.push(
-          createNotification(
-            landlord.id,
-            'STAMP_DUTY_DEADLINE',
-            title,
-            body,
-            landlordLink,
-          ),
-          sendStampDutyDeadlineEmail(
-            landlord.email,
-            landlord.name,
-            address,
-            deadlineInfo.deadlineIso,
-            deadlineInfo.daysRemaining,
-            landlordLink,
-          ),
+          createNotification(landlord.id, 'STAMP_DUTY_DEADLINE', title, body, landlordLink),
+          sendStampDutyDeadlineEmail(landlord.email, landlord.name, address, deadlineInfo.deadlineIso, deadlineInfo.daysRemaining, landlordLink),
         );
       }
-      if (!existingTenant) {
+      if (!existingStamp.has(notifKey(ag.tenancy.tenantId, title, tenantLink))) {
         sentAny = true;
         stampTasks.push(
-          createNotification(
-            ag.tenancy.tenantId,
-            'STAMP_DUTY_DEADLINE',
-            title,
-            body,
-            tenantLink,
-          ),
-          sendStampDutyDeadlineEmail(
-            ag.tenancy.tenant.email,
-            ag.tenancy.tenant.name,
-            address,
-            deadlineInfo.deadlineIso,
-            deadlineInfo.daysRemaining,
-            tenantLink,
-          ),
+          createNotification(ag.tenancy.tenantId, 'STAMP_DUTY_DEADLINE', title, body, tenantLink),
+          sendStampDutyDeadlineEmail(ag.tenancy.tenant.email, ag.tenancy.tenant.name, address, deadlineInfo.deadlineIso, deadlineInfo.daysRemaining, tenantLink),
         );
       }
       if (sentAny) stampDeadlineNotified += 1;
@@ -605,11 +599,22 @@ export async function GET(request: NextRequest) {
     console.error('[cron] Stamp duty deadline reminder failed:', error);
   }
 
-  await Promise.allSettled([...dueSoonTasks, ...overdueTasks, ...stampTasks]);
+  const allResults = await Promise.allSettled([
+    ...notifyPromises,
+    ...dueSoonTasks,
+    ...overdueTasks,
+    ...stampTasks,
+  ]);
+  for (const r of allResults) {
+    if (r.status === 'rejected') {
+      console.error('[cron] Notification/email task failed:', r.reason);
+    }
+  }
 
   return NextResponse.json({
     expired: expiredCount,
     expiredInvitations,
+    expiredPending,
     notified30Days: notifiedCounts[30] ?? 0,
     notified7Days: notifiedCounts[7] ?? 0,
     anchorsRetried,

@@ -3,8 +3,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useT } from '@/components/providers/LanguageProvider';
-import { localeFor } from '@/lib/i18n';
+import { formatDateTimeMY, formatFileSize } from '@/lib/format';
 import { signatureProofFileHref } from '@/lib/privateFiles';
+import { ApproveRejectControls } from './proof/ApproveRejectControls';
 
 interface SignatureProofSummary {
   id: string;
@@ -23,16 +24,19 @@ interface Props {
   tenantName: string;
 }
 
+const BADGE_CLS: Record<SignatureProofSummary['status'], string> = {
+  APPROVED: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80] ring-1 ring-inset ring-[rgba(74,222,128,0.25)]',
+  REJECTED: 'bg-[rgba(248,113,113,0.1)] text-[#f87171] ring-1 ring-inset ring-[rgba(248,113,113,0.25)]',
+  UNDER_REVIEW: 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C] ring-1 ring-inset ring-[rgba(196,154,60,0.2)]',
+};
+
 export default function LandlordAgreementSignatureProofReview({
   agreementId,
   proof,
   tenantName,
 }: Props) {
   const { t, lang } = useT();
-  const locale = localeFor(lang);
   const router = useRouter();
-  const [mode, setMode] = useState<'idle' | 'rejecting'>('idle');
-  const [rejectionReason, setRejectionReason] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,28 +53,23 @@ export default function LandlordAgreementSignatureProofReview({
     );
   }
 
-  const handleReview = async (action: 'APPROVE' | 'REJECT') => {
+  const handleReview = async (action: 'APPROVE' | 'REJECT', reason?: string) => {
     setIsLoading(true);
     setError(null);
-
     try {
       const response = await fetch(
         `/api/agreements/${agreementId}/signature-proof/${proof.id}/review`,
         {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            action === 'APPROVE' ? { action } : { action, rejectionReason },
-          ),
+          body: JSON.stringify(action === 'APPROVE' ? { action } : { action, rejectionReason: reason }),
         },
       );
-
       const result = (await response.json().catch(() => null)) as { error?: string } | null;
       if (!response.ok) {
         setError(result?.error ?? t('agree_resp_err_generic'));
         return;
       }
-
       router.refresh();
     } catch {
       setError(t('agree_editor_err_network'));
@@ -95,32 +94,20 @@ export default function LandlordAgreementSignatureProofReview({
           </h2>
           <p className="mt-2 text-sm text-white/60">{t('agree_sig_review_subtitle')}</p>
         </div>
-        <span
-          className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-            proof.status === 'APPROVED'
-              ? 'bg-[rgba(74,222,128,0.1)] text-[#4ade80] ring-1 ring-inset ring-[rgba(74,222,128,0.25)]'
-              : proof.status === 'REJECTED'
-                ? 'bg-[rgba(248,113,113,0.1)] text-[#f87171] ring-1 ring-inset ring-[rgba(248,113,113,0.25)]'
-                : 'bg-[rgba(196,154,60,0.1)] text-[#C49A3C] ring-1 ring-inset ring-[rgba(196,154,60,0.2)]'
-          }`}
-        >
+        <span className={`inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ${BADGE_CLS[proof.status]}`}>
           {proofStatusLabel}
         </span>
       </div>
 
-      <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-white/[0.03] px-4 py-4">
+      <div className="rounded-xl border border-[rgba(196,154,60,0.15)] bg-white/[0.03] px-4 py-4 mb-4">
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-white">{proof.originalName}</p>
             <p className="mt-1 text-xs text-white/50">
-              {t('agree_sig_uploaded_on', {
-                date: new Date(proof.createdAt).toLocaleString(locale, {
-                  timeZone: 'Asia/Kuala_Lumpur',
-                }),
-              })}
+              {t('agree_sig_uploaded_on', { date: formatDateTimeMY(proof.createdAt, lang) })}
             </p>
             <p className="mt-1 text-xs text-white/50">
-              {(proof.fileSize / (1024 * 1024)).toFixed(2)} MB · {proof.mimeType}
+              {formatFileSize(proof.fileSize)} · {proof.mimeType}
             </p>
             {proof.rejectionReason && (
               <p className="mt-2 text-xs text-[#f87171]">
@@ -140,63 +127,20 @@ export default function LandlordAgreementSignatureProofReview({
         </div>
       </div>
 
-      {proof.status === 'UNDER_REVIEW' && mode === 'idle' && (
-        <div className="mt-4 flex gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              void handleReview('APPROVE');
-            }}
-            disabled={isLoading}
-            className="flex-1 rounded-lg bg-green-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50"
-          >
-            {isLoading ? t('agree_resp_processing') : t('agree_sig_review_approve_btn')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('rejecting')}
-            disabled={isLoading}
-            className="flex-1 rounded-lg border border-[rgba(248,113,113,0.25)] px-4 py-2.5 text-sm font-semibold text-[#f87171] transition-colors hover:bg-[rgba(248,113,113,0.08)]"
-          >
-            {t('agree_sig_review_reject_btn')}
-          </button>
-        </div>
-      )}
-
-      {proof.status === 'UNDER_REVIEW' && mode === 'rejecting' && (
-        <div className="mt-4 space-y-3">
-          <textarea
-            value={rejectionReason}
-            onChange={(event) => setRejectionReason(event.target.value)}
-            rows={3}
-            placeholder={t('agree_sig_review_reject_ph')}
-            className="w-full resize-none rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/25 focus:border-[rgba(248,113,113,0.5)] focus:outline-none"
-          />
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('idle');
-                setRejectionReason('');
-                setError(null);
-              }}
-              disabled={isLoading}
-              className="flex-1 rounded-lg border border-white/10 px-4 py-2.5 text-sm font-semibold text-white/70 transition-colors hover:bg-white/5"
-            >
-              {t('common_cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void handleReview('REJECT');
-              }}
-              disabled={isLoading || rejectionReason.trim().length < 10}
-              className="flex-1 rounded-lg bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
-            >
-              {isLoading ? t('auth_sending') : t('agree_sig_review_send_reject')}
-            </button>
-          </div>
-        </div>
+      {proof.status === 'UNDER_REVIEW' && (
+        <ApproveRejectControls
+          isLoading={isLoading}
+          approveLabel={t('agree_sig_review_approve_btn')}
+          processingLabel={t('agree_resp_processing')}
+          rejectLabel={t('agree_sig_review_reject_btn')}
+          cancelLabel={t('common_cancel')}
+          sendRejectLabel={t('agree_sig_review_send_reject')}
+          sendingLabel={t('auth_sending')}
+          rejectPlaceholder={t('agree_sig_review_reject_ph')}
+          onApprove={() => void handleReview('APPROVE')}
+          onReject={(reason) => void handleReview('REJECT', reason)}
+          onCancelReject={() => setError(null)}
+        />
       )}
 
       {error && <p className="mt-3 text-sm text-[#f87171]">{error}</p>}

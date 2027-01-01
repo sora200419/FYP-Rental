@@ -2,8 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useT } from '@/components/providers/LanguageProvider';
+import { statusLabel } from '@/lib/i18n';
 import { safeParseJson } from '@/lib/safeJson';
 import { useToast } from './ToastProvider';
+import { ProofGrid } from './proof/ProofThumbnail';
+import { ApproveRejectControls } from './proof/ApproveRejectControls';
 
 interface Proof {
   id: string;
@@ -14,11 +18,17 @@ interface Proof {
 
 interface Props {
   paymentId: string;
-  dueDate: string; // pre-formatted date string from server
-  amount: string; // pre-formatted RM amount from server
+  dueDate: string;
+  amount: string;
   status: string;
   proofs: Proof[];
 }
+
+const STATUS_BADGE: Record<string, string> = {
+  PAID: 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]',
+  UNDER_REVIEW: 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]',
+  LATE: 'bg-[rgba(248,113,113,0.1)] text-[#f87171]',
+};
 
 export default function PaymentVerificationCard({
   paymentId,
@@ -29,45 +39,30 @@ export default function PaymentVerificationCard({
 }: Props) {
   const router = useRouter();
   const toast = useToast();
-  const [mode, setMode] = useState<'idle' | 'rejecting'>('idle');
-  const [rejectReason, setRejectReason] = useState('');
+  const { lang, t } = useT();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleVerify = async (action: 'approve' | 'reject') => {
+  const handleVerify = async (action: 'APPROVE' | 'REJECT', reason?: string) => {
     setIsLoading(true);
     setError(null);
-
-    const apiAction = action === 'approve' ? 'APPROVE' : 'REJECT';
-    const body =
-      action === 'approve'
-        ? { action: apiAction }
-        : { action: apiAction, rejectionReason: rejectReason };
-
     try {
       const response = await fetch(`/api/payments/${paymentId}/verify`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(action === 'APPROVE' ? { action } : { action, rejectionReason: reason }),
       });
-
       const result = await safeParseJson<{ error?: string }>(response);
-
       if (!response.ok) {
-        const msg = result?.error ?? 'Something went wrong.';
+        const msg = result?.error ?? t('pay_ver_err');
         setError(msg);
         toast.error(msg);
         return;
       }
-
-      toast.success(
-        action === 'approve'
-          ? 'Payment verified as paid.'
-          : 'Payment proof rejected.',
-      );
+      toast.success(action === 'APPROVE' ? t('pay_ver_toast_ok') : t('pay_ver_toast_reject'));
       router.refresh();
     } catch {
-      const msg = 'Network error. Please try again.';
+      const msg = t('pay_ver_network');
       setError(msg);
       toast.error(msg);
     } finally {
@@ -77,118 +72,31 @@ export default function PaymentVerificationCard({
 
   return (
     <div className="bg-[#1C2740] rounded-xl border border-[rgba(196,154,60,0.15)] p-5">
-      {/* Payment header row */}
       <div className="flex items-center justify-between mb-4">
         <div>
           <p className="font-semibold text-white text-sm">{dueDate}</p>
           <p className="text-white/40 text-xs mt-0.5">{amount}</p>
         </div>
-        <span
-          className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
-            status === 'PAID'
-              ? 'bg-[rgba(74,222,128,0.1)] text-[#4ade80]'
-              : status === 'UNDER_REVIEW'
-                ? 'bg-[rgba(251,191,36,0.08)] text-[#E8B84B]'
-                : status === 'LATE'
-                  ? 'bg-[rgba(248,113,113,0.1)] text-[#f87171]'
-                  : 'bg-white/5 text-white/50'
-          }`}
-        >
-          {status === 'UNDER_REVIEW'
-            ? 'Under Review'
-            : status.charAt(0) + status.slice(1).toLowerCase()}
+        <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${STATUS_BADGE[status] ?? 'bg-white/5 text-white/50'}`}>
+          {statusLabel('payment', status, lang)}
         </span>
       </div>
 
-      {/* Proof thumbnails — clicking opens full size in new tab */}
-      {proofs.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2 mb-4">
-          {proofs.map((proof, index) => (
-            <a
-              key={proof.id}
-              href={proof.imageUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`View payment proof ${index + 1}`}
-              className={`block overflow-hidden rounded-lg border border-[rgba(196,154,60,0.15)] hover:opacity-85 transition-opacity ${
-                index === 0 ? 'sm:col-span-2' : ''
-              }`}
-            >
-              {proof.isPdf ? (
-                <div
-                  className={`flex w-full items-center justify-center bg-white/[0.04] text-sm font-semibold text-[#C49A3C] ${
-                    index === 0 ? 'h-56' : 'h-32'
-                  }`}
-                >
-                  Open PDF payment proof
-                </div>
-              ) : (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={proof.imageUrl}
-                  alt={`Payment proof ${index + 1}`}
-                  className={`w-full object-cover ${index === 0 ? 'h-56' : 'h-32'}`}
-                />
-              )}
-            </a>
-          ))}
-        </div>
-      )}
+      <ProofGrid proofs={proofs} altPrefix={t('pay_up_alt')} pdfLabel={t('pay_ver_open_pdf')} />
 
-      {/* Action area — only shown when payment is UNDER_REVIEW */}
-      {status === 'UNDER_REVIEW' && mode === 'idle' && (
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => void handleVerify('approve')}
-            disabled={isLoading}
-            className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
-          >
-            {isLoading ? 'Processing…' : 'Approve'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('rejecting')}
-            disabled={isLoading}
-            className="flex-1 border border-[rgba(248,113,113,0.25)] text-[#f87171] hover:bg-[rgba(248,113,113,0.08)] disabled:opacity-50 text-sm font-semibold py-2 rounded-lg transition-colors"
-          >
-            Reject
-          </button>
-        </div>
-      )}
-
-      {/* Rejection reason input — expands inline */}
-      {status === 'UNDER_REVIEW' && mode === 'rejecting' && (
-        <div>
-          <textarea
-            value={rejectReason}
-            onChange={(e) => setRejectReason(e.target.value)}
-            rows={3}
-            placeholder="Explain why the proof is insufficient, e.g. 'The photo is blurry and the amount is not visible. Please re-upload a clearer screenshot.'"
-            className="w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-white placeholder:text-white/20 focus:border-[rgba(196,154,60,0.5)] focus:outline-none focus:ring-0 transition-colors resize-none mb-3"
-          />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('idle');
-                setRejectReason('');
-              }}
-              disabled={isLoading}
-              className="flex-1 border border-white/10 text-white/60 hover:bg-white/5 text-sm font-semibold py-2 rounded-lg transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleVerify('reject')}
-              disabled={isLoading || rejectReason.trim().length < 10}
-              className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-sm font-semibold py-2 rounded-lg transition-colors"
-            >
-              {isLoading ? 'Sending…' : 'Send Rejection'}
-            </button>
-          </div>
-        </div>
+      {status === 'UNDER_REVIEW' && (
+        <ApproveRejectControls
+          isLoading={isLoading}
+          approveLabel={t('pay_ver_approve')}
+          processingLabel={t('pay_ver_processing')}
+          rejectLabel={t('pay_ver_reject')}
+          cancelLabel={t('common_cancel')}
+          sendRejectLabel={t('pay_ver_send_reject')}
+          sendingLabel={t('pay_ver_sending')}
+          rejectPlaceholder={t('pay_ver_reject_ph')}
+          onApprove={() => void handleVerify('APPROVE')}
+          onReject={(reason) => void handleVerify('REJECT', reason)}
+        />
       )}
 
       {error && <p className="text-[#f87171] text-xs mt-2">{error}</p>}

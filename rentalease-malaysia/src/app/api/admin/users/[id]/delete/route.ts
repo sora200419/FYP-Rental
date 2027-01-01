@@ -138,6 +138,11 @@ export async function DELETE(
       },
     });
     await tx.passwordResetToken.deleteMany({ where: { userId: id } });
+    await tx.emailVerificationToken.deleteMany({ where: { userId: id } });
+    await tx.corporateOccupant.updateMany({
+      where: { linkedUserId: id, status: 'LINKED' },
+      data: { linkedUserId: null, status: 'UNLINKED' },
+    });
 
     // Snapshot for the audit log — never include the password hash or raw IC number.
     // eslint-disable-next-line @typescript-eslint/no-unused-vars

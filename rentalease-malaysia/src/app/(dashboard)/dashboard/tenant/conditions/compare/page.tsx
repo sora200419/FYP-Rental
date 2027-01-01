@@ -1,6 +1,5 @@
+import { getCachedSession } from '@/lib/serverSession';
 // src/app/(dashboard)/dashboard/tenant/conditions/compare/page.tsx
-import { getServerSession } from 'next-auth'
-import { authOptions } from '@/lib/auth'
 import { redirect, notFound } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
 import Link from 'next/link'
@@ -15,7 +14,7 @@ export default async function TenantCompareConditionsPage({
 }: {
   searchParams: Promise<{ tenancyId?: string }>;
 }) {
-  const session = await getServerSession(authOptions)
+  const session = await getCachedSession()
   if (!session || session.user.role !== 'TENANT') redirect('/login')
   const lang = toLanguage(session.user.language)
 

@@ -1,16 +1,17 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import LandlordMessagesClient from '@/components/ui/LandlordMessagesClient';
+import { t, toLanguage } from '@/lib/i18n';
 
 export default async function LandlordMessagesPage({
   searchParams,
 }: {
   searchParams: Promise<{ tenancyId?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
+  const lang = toLanguage(session.user.language);
 
   const { tenancyId } = await searchParams;
 
@@ -41,21 +42,21 @@ export default async function LandlordMessagesPage({
   });
 
   // Shape the data for the client component.
-  const tenancyList = tenancies.map((t) => ({
-    id: t.id,
-    propertyAddress: t.room.property.address,
-    propertyCity: t.room.property.city,
-    tenantName: t.tenant.name,
-    unreadCount: t._count.messages,
-    status: t.status,
+  const tenancyList = tenancies.map((ten) => ({
+    id: ten.id,
+    propertyAddress: ten.room.property.address,
+    propertyCity: ten.room.property.city,
+    tenantName: ten.tenant.name,
+    unreadCount: ten._count.messages,
+    status: ten.status,
   }));
 
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-white">Messages</h1>
+        <h1 className="text-2xl font-bold text-white">{t('messages_title', lang)}</h1>
         <p className="text-white/50 mt-1 text-sm">
-          In-platform messaging with your tenants.
+          {t('msg_landlord_desc', lang)}
         </p>
       </div>
 
@@ -65,10 +66,10 @@ export default async function LandlordMessagesPage({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
           </svg>
           <p className="text-white/70 font-semibold text-lg">
-            No tenancies yet
+            {t('msg_no_tenancies_title', lang)}
           </p>
           <p className="text-white/40 text-sm mt-1">
-            Messaging will be available once you have tenancies with tenants.
+            {t('msg_no_tenancies_desc', lang)}
           </p>
         </div>
       ) : (

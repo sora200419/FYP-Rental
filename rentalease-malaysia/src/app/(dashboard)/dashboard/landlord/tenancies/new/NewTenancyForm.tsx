@@ -110,10 +110,11 @@ const tenancySchema = z
   })
   .refine(
     (data) => {
-      // Use local date (not UTC) so Malaysian users aren't blocked before 8 AM
-      const d = new Date();
-      const localToday = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      return data.startDate >= localToday;
+      // Pin minimum date to Malaysia time (UTC+8) to match server-side malaysiaTodayIso.
+      const todayMyt = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kuala_Lumpur',
+      }).format(new Date());
+      return data.startDate >= todayMyt;
     },
     { message: 'Start date cannot be in the past', path: ['startDate'] },
   )
@@ -141,11 +142,10 @@ export default function NewTenancyForm({
   propertyAddress: string;
 }) {
   const router = useRouter();
-  // Use local date components so the min attribute is correct in any timezone.
-  // new Date().toISOString() returns UTC — before 8 AM in Malaysia (UTC+8) it
-  // would yield yesterday's date, letting users pick past dates.
-  const _d = new Date();
-  const today = `${_d.getFullYear()}-${String(_d.getMonth() + 1).padStart(2, '0')}-${String(_d.getDate()).padStart(2, '0')}`;
+  // Pin min date attribute to Malaysia time (UTC+8) regardless of client browser timezone.
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kuala_Lumpur',
+  }).format(new Date());
   const [serverError, setServerError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [tenantLookup, setTenantLookup] = useState<TenantLookup>({

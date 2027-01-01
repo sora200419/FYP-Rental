@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { safeParseJson } from '@/lib/safeJson';
+import { useT } from '@/components/providers/LanguageProvider';
 
 interface MessageAttachment {
   url: string;
@@ -64,6 +65,7 @@ export default function MessageThread({
   contextLabel,
   onMessagesRead,
 }: Props) {
+  const { t } = useT();
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [nextBefore, setNextBefore] = useState<string | null>(null);
@@ -427,7 +429,7 @@ export default function MessageThread({
                 if (fileInputRef.current) fileInputRef.current.value = '';
               }}
               className="ml-auto text-white/60 hover:text-white"
-              aria-label="Remove attachment"
+              aria-label={t('msg_remove_attachment')}
             >
               ×
             </button>
@@ -442,7 +444,7 @@ export default function MessageThread({
             onChange={(e) => {
               const file = e.target.files?.[0] ?? null;
               if (file && file.size > 10 * 1024 * 1024) {
-                setError('Attachment must be 10 MB or smaller.');
+                setError(t('msg_attachment_too_large'));
                 e.target.value = '';
                 return;
               }
@@ -454,8 +456,8 @@ export default function MessageThread({
             type="button"
             disabled={isSending}
             onClick={() => fileInputRef.current?.click()}
-            title="Attach image or PDF (max 10 MB)"
-            aria-label="Attach image or PDF"
+            title={t('msg_attach_hint')}
+            aria-label={t('msg_attach_file')}
             className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-2.5 text-white/65 hover:bg-white/10 hover:text-[#E8B84B] disabled:opacity-40 transition-colors"
           >
             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -468,7 +470,7 @@ export default function MessageThread({
             onKeyDown={handleKeyDown}
             rows={2}
             maxLength={2000}
-            placeholder="Type a message… (Enter to send, Shift+Enter for new line)"
+            placeholder={t('msg_input_placeholder')}
             disabled={isSending}
             className="flex-1 resize-none bg-transparent px-2 py-2 text-sm text-white outline-none placeholder:text-white/20"
           />
@@ -478,7 +480,7 @@ export default function MessageThread({
             disabled={isSending || (!newMessage.trim() && !selectedFile)}
             className="shrink-0 rounded-lg bg-gradient-to-br from-[#C49A3C] to-[#E8B84B] px-4 py-2.5 text-sm font-semibold text-[#1C2740] transition-colors hover:opacity-90 disabled:opacity-40"
           >
-            {isSending ? 'Sending…' : 'Send'}
+            {isSending ? t('msg_sending') : t('msg_send')}
           </button>
         </div>
       </div>

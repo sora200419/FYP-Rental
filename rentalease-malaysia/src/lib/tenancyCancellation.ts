@@ -26,7 +26,7 @@ export class TenancyCancellationBlockedError extends Error {
  */
 export async function deleteUnstartedTenancy(params: {
   tenancyId: string;
-  actorId: string;
+  actorId: string | null;
   action: string;
   reason: string;
   ipAddress?: string | null;

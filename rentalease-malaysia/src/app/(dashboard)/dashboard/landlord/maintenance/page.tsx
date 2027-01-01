@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { PageHeader } from '@/components/ui/RedesignPrimitives';
@@ -15,7 +14,7 @@ export default async function LandlordMaintenancePage({
 }: {
   searchParams: Promise<{ tenancyId?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'LANDLORD') redirect('/login');
   const lang = toLanguage(session.user.language);
   const { tenancyId } = await searchParams;

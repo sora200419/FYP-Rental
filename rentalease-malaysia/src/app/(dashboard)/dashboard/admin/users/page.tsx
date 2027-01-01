@@ -1,14 +1,15 @@
-import { getServerSession } from 'next-auth';
 import { redirect } from 'next/navigation';
-import { authOptions } from '@/lib/auth';
+import { getCachedSession } from '@/lib/serverSession';
 import { prisma } from '@/lib/prisma';
 import { PageHeader, StatCard } from '@/components/ui/RedesignPrimitives';
 import { AdminNav } from '@/components/ui/AdminTabBar';
+import RevokeButton from '@/components/ui/RevokeButton';
 import SuspendButton from '@/components/ui/SuspendButton';
 import DeleteUserButton from '@/components/ui/DeleteUserButton';
 import PaginationNav from '@/components/ui/PaginationNav';
 import { buildPaginationMeta, parsePageParam } from '@/lib/pagination';
-import { localeFor, t, toLanguage, type Language } from '@/lib/i18n';
+import { formatDateMY } from '@/lib/format';
+import { t, toLanguage, type Language } from '@/lib/i18n';
 
 function getKycBadge(isVerified: boolean, kycStatus: string | null, lang: Language) {
   if (isVerified) return { label: t('adm_btn_verified', lang), cls: 'bg-[rgba(74,222,128,0.12)] text-[#4ade80]' };
@@ -22,10 +23,9 @@ export default async function AdminUsersPage({
 }: {
   searchParams: Promise<{ q?: string; role?: string; status?: string; page?: string }>;
 }) {
-  const session = await getServerSession(authOptions);
+  const session = await getCachedSession();
   if (!session || session.user.role !== 'ADMIN') redirect('/dashboard/admin');
   const lang = toLanguage(session.user.language);
-  const locale = localeFor(lang);
 
   const params = await searchParams;
   const q = params.q?.trim() ?? '';
@@ -52,51 +52,71 @@ export default async function AdminUsersPage({
     }),
   };
 
-  const [filteredTotal, totalCount, suspendedCount, landlordCount, tenantCount] = await Promise.all([
-    prisma.user.count({ where }),
-    prisma.user.count({ where: { role: { not: 'ADMIN' }, deletedAt: null } }),
-    prisma.user.count({ where: { role: { not: 'ADMIN' }, isSuspended: true, deletedAt: null } }),
-    prisma.user.count({ where: { role: 'LANDLORD', deletedAt: null } }),
-    prisma.user.count({ where: { role: 'TENANT', deletedAt: null } }),
-  ]);
-
-  const pagination = buildPaginationMeta({
-    total: filteredTotal,
-    page: requestedPage,
-    pageSize,
-  });
-
-  const users = await prisma.user.findMany({
-    where,
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      role: true,
-      isVerified: true,
-      isSuspended: true,
-      deletedAt: true,
-      deletedReason: true,
-      createdAt: true,
-      kycSubmission: { select: { status: true } },
-      ownedProperties: {
-        where: { isVerified: true },
-        select: { id: true },
-      },
-      tenancies: {
-        where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] } },
-        select: { id: true },
+  const userSelect = {
+    id: true,
+    name: true,
+    email: true,
+    role: true,
+    isVerified: true,
+    isSuspended: true,
+    deletedAt: true,
+    deletedReason: true,
+    createdAt: true,
+    kycSubmission: { select: { status: true } },
+    _count: {
+      select: {
+        ownedProperties: { where: { isVerified: true } },
+        tenancies: {
+          where: { status: { in: ['INVITED', 'PENDING', 'ACTIVE', 'EXPIRED', 'TERMINATED'] as ('INVITED' | 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'TERMINATED')[] } },
+        },
       },
     },
-    orderBy: { createdAt: 'desc' },
-    skip: pagination.skip,
-    take: pagination.pageSize,
-  });
+  };
+
+  // Single groupBy replaces 4 separate COUNT(*) queries; _count avoids loading full child ID arrays.
+  const [filteredTotal, roleGroups, firstPageUsers] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.groupBy({
+      by: ['role', 'isSuspended'],
+      where: { role: { not: 'ADMIN' }, deletedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.user.findMany({
+      where,
+      select: userSelect,
+      orderBy: { createdAt: 'desc' },
+      skip: (Math.max(1, requestedPage) - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+
+  let totalCount = 0;
+  let suspendedCount = 0;
+  let landlordCount = 0;
+  let tenantCount = 0;
+  for (const g of roleGroups) {
+    const c = g._count._all;
+    totalCount += c;
+    if (g.isSuspended) suspendedCount += c;
+    if (g.role === 'LANDLORD') landlordCount += c;
+    if (g.role === 'TENANT') tenantCount += c;
+  }
+
+  const pagination = buildPaginationMeta({ total: filteredTotal, page: requestedPage, pageSize });
+  const users =
+    requestedPage > pagination.totalPages && pagination.totalPages > 0
+      ? await prisma.user.findMany({
+          where,
+          select: userSelect,
+          orderBy: { createdAt: 'desc' },
+          skip: pagination.skip,
+          take: pagination.pageSize,
+        })
+      : firstPageUsers;
 
   return (
     <div className="max-w-5xl">
       <AdminNav active="users" />
-
       <PageHeader
         eyebrow={t('adm_eyebrow', lang)}
         title={t('adm_users_title', lang)}
@@ -157,8 +177,8 @@ export default async function AdminUsersPage({
             const kyc = getKycBadge(user.isVerified, user.kycSubmission?.status ?? null, lang);
             const activityCount =
               user.role === 'LANDLORD'
-                ? user.ownedProperties.length
-                : user.tenancies.length;
+                ? user._count.ownedProperties
+                : user._count.tenancies;
             const activityLabel =
               user.role === 'LANDLORD'
                 ? activityCount === 1
@@ -202,10 +222,7 @@ export default async function AdminUsersPage({
                     </div>
                     <p className="mt-0.5 truncate text-xs text-white/50">{user.email}</p>
                     <p className="mt-1 text-xs text-white/40">
-                      {activityLabel} ·{' '}
-                      {t('adm_users_joined', lang, {
-                        date: new Date(user.createdAt).toLocaleDateString(locale),
-                      })}
+                      {activityLabel} · {t('adm_users_joined', lang, { date: formatDateMY(user.createdAt, lang) })}
                     </p>
                     {user.deletedAt && user.deletedReason && (
                       <p className="mt-1 text-xs text-[#f87171]/80">
@@ -215,6 +232,9 @@ export default async function AdminUsersPage({
                   </div>
                   {!user.deletedAt && (
                     <div className="flex shrink-0 items-center gap-2">
+                      {user.isVerified && (
+                        <RevokeButton revokeUrl={`/api/admin/users/${user.id}/revoke`} />
+                      )}
                       <SuspendButton
                         userId={user.id}
                         userName={user.name}
